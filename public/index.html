@@ -20,181 +20,302 @@
     <!-- Start screen -->
     <section id="start" class="start" aria-labelledby="title">
       <h1 id="title" class="title"><span class="title-word">Sleighwrights</span></h1>
-      <p class="pitch">Land Santa's sleigh on three rooftops. One of you holds the reins, the other the brake, and you both fly the same sleigh from your own devices.</p>
+      <p class="pitch">Land Santa's sleigh on three rooftops. One of you steers, the other brakes, each on your own screen.</p>
 
-      <div class="card start-card" id="start-new">
-        <div class="field">
-          <label for="name">Your elf name</label>
-          <div class="name-row">
-            <input id="name" name="name" maxlength="16" autocomplete="nickname" spellcheck="false">
-            <button type="button" class="pill quiet" id="reroll">Another</button>
-          </div>
+      <figure class="pairing" aria-label="This screen holds the reins. A phone holds the brake.">
+        <svg viewBox="0 0 420 170" aria-hidden="true" focusable="false">
+          <!-- laptop with reins -->
+          <g class="pr-laptop">
+            <path class="pr-shadow" d="M30 132 L196 132 L212 150 L16 150 Z" transform="translate(3 4)"/>
+            <rect class="pr-shadow" x="44" y="34" width="138" height="96" rx="4" transform="translate(3 4)"/>
+            <rect class="pr-body" x="44" y="34" width="138" height="96" rx="4"/>
+            <rect class="pr-glass" x="53" y="43" width="120" height="78"/>
+            <path class="pr-hill" d="M53 121 L53 104 C80 96 96 110 120 100 C142 92 160 104 173 98 L173 121 Z"/>
+            <circle class="pr-moon" cx="152" cy="62" r="10"/>
+            <path class="pr-body" d="M30 132 L196 132 L212 150 L16 150 Z"/>
+            <rect class="pr-key" x="88" y="137" width="14" height="8" rx="1.5"/>
+            <rect class="pr-key" x="106" y="137" width="14" height="8" rx="1.5"/>
+            <text class="pr-keytext" x="95" y="143.6">W</text>
+            <text class="pr-keytext" x="113" y="143.6">S</text>
+            <!-- reins out of the screen -->
+            <path class="pr-rope" d="M120 82 C150 66 196 40 236 46"/>
+            <path class="pr-rope" d="M124 88 C154 74 198 52 236 56"/>
+          </g>
+          <!-- phone with brake lever -->
+          <g class="pr-phone">
+            <rect class="pr-shadow" x="300" y="18" width="78" height="138" rx="10" transform="translate(3 4)"/>
+            <rect class="pr-body" x="300" y="18" width="78" height="138" rx="10"/>
+            <rect class="pr-glass" x="306" y="28" width="66" height="118" rx="3"/>
+            <rect class="pr-brass" x="312" y="102" width="8" height="26" rx="2"/>
+            <rect class="pr-brass" x="358" y="102" width="8" height="26" rx="2"/>
+            <rect class="pr-wood" x="310" y="106" width="58" height="18" rx="5"/>
+            <text class="pr-woodtext" x="339" y="118.5">BRAKE</text>
+            <circle class="pr-thumb" cx="339" cy="96" r="9"/>
+          </g>
+          <g class="pr-labels">
+            <text x="113" y="20">This screen: reins</text>
+            <text x="339" y="168">A phone: brake</text>
+          </g>
+          <!-- sleigh between them -->
+          <g class="pr-sleigh" transform="translate(236 52)">
+            <path d="M-2 -2 C10 -10 30 -10 44 -2 L40 8 L2 8 Z" class="pr-red"/>
+            <path d="M-6 12 L46 12 C52 12 54 6 52 2" class="pr-runner"/>
+          </g>
+        </svg>
+      </figure>
+
+      <div class="launch">
+        <p class="flying-as">
+          <label for="name">Flying as</label>
+          <input id="name" name="name" class="name-ink" maxlength="16" autocomplete="nickname" spellcheck="false" aria-describedby="name-help">
+          <span id="name-help" class="visually-hidden">Your elf name. Click to change it.</span>
+        </p>
+
+        <div class="launch-new" id="actions-new">
+          <button type="button" class="ticket" id="btn-create">
+            <span class="ticket-main">Take the reins</span>
+            <span class="ticket-stub">Fly for two</span>
+          </button>
+          <p class="note" id="solo-help">Alone? The autopilot brakes until someone scans in.</p>
         </div>
-        <div class="actions" id="actions-new">
-          <button type="button" class="pill primary" id="btn-create">Take the reins</button>
-          <button type="button" class="pill" id="btn-join-open" aria-expanded="false" aria-controls="join-form">Join a flight</button>
-        </div>
-        <form id="join-form" class="join-form" hidden>
-          <label for="code">Flight code</label>
-          <div class="name-row">
-            <input id="code" name="code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" pattern="[A-Za-z]{4}" placeholder="ABCD" aria-describedby="code-help">
-            <button type="submit" class="pill primary">Join</button>
-          </div>
-          <p id="code-help" class="help">Four letters, shown on the other device.</p>
-        </form>
-        <div class="actions" id="actions-invited" hidden>
+
+        <div class="launch-invited" id="actions-invited" hidden>
           <p class="invited" id="invited-line"></p>
-          <button type="button" class="pill primary" id="btn-take-brake">Take the brake</button>
-          <button type="button" class="pill" id="btn-watch">Watch on this screen</button>
+          <button type="button" class="ticket" id="btn-take-brake">
+            <span class="ticket-main">Take the brake</span>
+            <span class="ticket-stub" id="invited-code"></span>
+          </button>
+          <button type="button" class="ink-link" id="btn-watch">Just watch on this screen</button>
         </div>
-        <p class="help" id="solo-help">No one to fly with? The autopilot holds the brake until someone joins.</p>
-        <p class="error" id="start-error" role="alert" hidden></p>
-        <button type="button" class="link-button how-link" command="show-modal" commandfor="how">How it works</button>
+
+        <p class="error-slip" id="start-error" role="alert" hidden></p>
+
+        <div class="minor-links" id="minor-links">
+          <button type="button" class="ink-link" id="btn-join-open" aria-expanded="false" aria-controls="join-form">Got a flight code?</button>
+          <button type="button" class="ink-link" command="show-modal" commandfor="how">How it works</button>
+        </div>
+        <form id="join-form" class="code-stub paper" hidden>
+          <label for="code">Flight code</label>
+          <input id="code" name="code" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" pattern="[A-Za-z]{4}" placeholder="ABCD" aria-describedby="code-help">
+          <button type="submit" class="stamp-btn">Join</button>
+          <p id="code-help" class="code-help">Four letters, shown on the other screen.</p>
+        </form>
       </div>
 
-      <section class="card board" aria-labelledby="board-title">
-        <h2 id="board-title">Tonight's board</h2>
+      <aside class="board paper" aria-labelledby="board-title">
+        <span class="board-hole" aria-hidden="true"></span>
+        <h2 id="board-title">Tonight's best pairs</h2>
+        <div class="board-tabs" role="group" aria-label="Which flights">
+          <button type="button" class="board-tab" data-board="pairs" aria-pressed="true">Pairs</button>
+          <button type="button" class="board-tab" data-board="solo" aria-pressed="false">Solo</button>
+        </div>
         <ol id="board-list" class="board-list"></ol>
-        <p id="board-empty" class="help" hidden>No flights yet tonight. Yours could be the first.</p>
-      </section>
+        <p id="board-empty" class="board-empty" hidden>No pairs yet tonight. Yours could be the first.</p>
+      </aside>
     </section>
 
     <!-- In-flight HUD -->
     <section id="hud" class="hud" aria-label="Flight" hidden>
-      <header class="hud-top">
-        <div class="hud-brand">
-          <span class="hud-title">Sleighwrights</span>
-          <span class="code-pill" id="hud-code" title="Flight code"></span>
+      <div class="hud-top">
+        <div class="crew" id="crew">
+          <button type="button" class="crew-strip" id="crew-strip" aria-expanded="false" aria-controls="drawer">
+            <span id="crew-text"></span>
+          </button>
+          <div class="drawer paper" id="drawer" hidden>
+            <p class="drawer-code">Flight <strong id="hud-code"></strong></p>
+            <div class="drawer-seats" id="crew-actions"></div>
+            <p class="drawer-watch" id="crew-watching" hidden></p>
+            <div class="drawer-row">
+              <button type="button" class="stamp-btn small" id="btn-sound" aria-pressed="false">Sound on</button>
+              <button type="button" class="stamp-btn small" command="show-modal" commandfor="how">How it works</button>
+            </div>
+            <a class="ink-link" href="/">Leave this flight</a>
+          </div>
         </div>
         <ol class="tags" id="tags" aria-label="Deliveries"></ol>
-        <div class="hud-right">
-          <span class="clock" id="clock" aria-label="Flight time">0:00</span>
-          <button type="button" class="icon-pill" id="btn-sound" aria-pressed="false">Sound off</button>
-          <button type="button" class="icon-pill" command="show-modal" commandfor="how">How it works</button>
-        </div>
-      </header>
+        <p class="clock" id="clock" aria-label="Flight time">0:00 of 1:15</p>
+      </div>
 
-      <div class="moment" id="moment" aria-hidden="true"></div>
-      <div class="banner card" id="banner" hidden></div>
+      <div class="slip-toast" id="moment" aria-hidden="true"></div>
+      <div class="banner paper" id="banner" hidden></div>
 
-      <aside class="card invite" id="invite" aria-labelledby="invite-title">
-        <button type="button" class="invite-toggle" id="invite-toggle" aria-expanded="true" aria-controls="invite-body">
+      <aside class="invite" id="invite" aria-labelledby="invite-title">
+        <button type="button" class="invite-tab" id="invite-toggle" aria-expanded="true" aria-controls="invite-body">
           <span id="invite-title">Hand someone the brake</span>
         </button>
         <div id="invite-body" class="invite-body">
-          <canvas id="qr" class="qr" width="168" height="168"></canvas>
+          <canvas id="qr" class="qr" width="132" height="132" aria-label="QR code for the invite link"></canvas>
           <p class="invite-code">Code <strong id="invite-code"></strong></p>
-          <p class="help">Scan with a phone, or open the link on another device.</p>
           <span class="copy">
-            <button type="button" class="pill small" id="btn-copy-invite">Copy invite link</button>
+            <button type="button" class="stamp-btn small" id="btn-copy-invite">Copy invite link</button>
             <span class="tip" role="status"></span>
           </span>
         </div>
       </aside>
 
-      <div class="dock">
-        <div class="card crew" id="crew" aria-label="Crew">
-          <p class="seat-line"><span class="seat-name">Reins</span> <span id="crew-reins"></span></p>
-          <p class="seat-line"><span class="seat-name">Brake</span> <span id="crew-brake"></span></p>
-          <p class="seat-line watching" id="crew-watching" hidden></p>
-          <div class="crew-actions" id="crew-actions"></div>
+      <div class="footboard" id="control">
+        <div class="reins-control" id="reins-control" hidden>
+          <div class="rein-track" id="rein-track" role="slider" tabindex="0" aria-label="Reins: up to climb, down to dive" aria-valuemin="-1" aria-valuemax="1" aria-valuenow="0" aria-orientation="vertical">
+            <svg class="rein-ropes" aria-hidden="true" focusable="false"><path id="rope-a" class="rope"/><path id="rope-b" class="rope"/></svg>
+            <span class="rein-brand up" aria-hidden="true">Climb</span>
+            <span class="rein-brand down" aria-hidden="true">Dive</span>
+            <span class="rein-grip" id="rein-thumb"><span class="rein-stitch"></span></span>
+          </div>
+          <p class="key-hint">W and S, or the arrow keys</p>
         </div>
 
-        <div class="card control" id="control">
-          <div class="reins-control" id="reins-control" hidden>
-            <div class="rein-track" id="rein-track" role="slider" tabindex="0" aria-label="Reins: up to climb, down to dive" aria-valuemin="-1" aria-valuemax="1" aria-valuenow="0" aria-orientation="vertical">
-              <span class="rein-label up">Climb</span>
-              <span class="rein-thumb" id="rein-thumb"></span>
-              <span class="rein-label down">Dive</span>
-            </div>
-            <p class="key-hint">W and S, or arrow keys</p>
-          </div>
-          <div class="brake-control" id="brake-control" hidden>
-            <button type="button" class="pedal" id="pedal" aria-label="Brake pedal, press and hold">
-              <span class="pedal-plate"><span class="pedal-fill" id="pedal-fill"></span></span>
-              <span class="pedal-word">Brake</span>
-            </button>
-            <p class="key-hint">Hold Space</p>
-          </div>
-          <div class="spectate-control" id="spectate-control" hidden>
-            <p class="help">You're watching. Take a free seat from the crew card.</p>
-          </div>
+        <div class="brake-control" id="brake-control" hidden>
+          <button type="button" class="lever" id="pedal" aria-label="Brake. Press and hold.">
+            <svg class="lever-art" viewBox="0 0 400 214" aria-hidden="true" focusable="false">
+              <defs>
+                <linearGradient id="wood" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#B7743F"/>
+                  <stop offset="0.45" stop-color="#94562A"/>
+                  <stop offset="1" stop-color="#6E3B19"/>
+                </linearGradient>
+                <linearGradient id="brass" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#F3D27A"/>
+                  <stop offset="0.5" stop-color="#C9962E"/>
+                  <stop offset="1" stop-color="#8E6216"/>
+                </linearGradient>
+                <linearGradient id="brass-rail" x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0" stop-color="#8E6216"/>
+                  <stop offset="0.4" stop-color="#F3D27A"/>
+                  <stop offset="1" stop-color="#9C6E1A"/>
+                </linearGradient>
+                <linearGradient id="iron" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#4A5672"/>
+                  <stop offset="1" stop-color="#27304A"/>
+                </linearGradient>
+              </defs>
+              <!-- fixed: base rail, the two brass guides and their springs -->
+              <rect x="40" y="14" width="16" height="184" rx="4" fill="url(#brass-rail)"/>
+              <rect x="344" y="14" width="16" height="184" rx="4" fill="url(#brass-rail)"/>
+              <path class="spring" d="M48 110 l-9 6.31 l18 6.31 l-18 6.31 l18 6.31 l-18 6.31 l18 6.31 l-18 6.31 l18 6.31 l-18 6.31 l18 6.31 l-18 6.31 l18 6.31 l-9 6.31"/>
+              <path class="spring" d="M352 110 l-9 6.31 l18 6.31 l-18 6.31 l18 6.31 l-18 6.31 l18 6.31 l-18 6.31 l18 6.31 l-18 6.31 l18 6.31 l-18 6.31 l18 6.31 l-9 6.31"/>
+              <rect x="14" y="192" width="372" height="16" rx="5" fill="url(#iron)"/>
+              <circle cx="48" cy="200" r="4" fill="#F3D27A"/>
+              <circle cx="352" cy="200" r="4" fill="#F3D27A"/>
+              <!-- glow from below while held -->
+              <ellipse class="lever-glow" cx="200" cy="190" rx="170" ry="16"/>
+              <!-- moving: the handle -->
+              <g class="lever-handle">
+                <ellipse class="lever-shadow" cx="200" cy="118" rx="178" ry="10"/>
+                <rect x="20" y="30" width="360" height="80" rx="22" fill="url(#wood)"/>
+                <path class="grain" d="M44 46 C120 40 170 52 250 44 S340 40 360 48"/>
+                <path class="grain" d="M40 66 C110 72 180 60 240 68 S330 74 362 64"/>
+                <path class="grain" d="M46 92 C130 86 190 98 260 90 S344 88 358 96"/>
+                <path class="grain knot" d="M292 78 c8 -6 18 -2 16 6 c-2 8 -14 8 -16 -6"/>
+                <rect x="20" y="30" width="360" height="80" rx="22" fill="none" stroke="#4A2610" stroke-width="3"/>
+                <rect x="34" y="26" width="28" height="88" rx="6" fill="url(#brass)" stroke="#6B4710" stroke-width="2"/>
+                <rect x="338" y="26" width="28" height="88" rx="6" fill="url(#brass)" stroke="#6B4710" stroke-width="2"/>
+                <circle cx="48" cy="44" r="3.5" fill="#6B4710"/><circle cx="48" cy="96" r="3.5" fill="#6B4710"/>
+                <circle cx="352" cy="44" r="3.5" fill="#6B4710"/><circle cx="352" cy="96" r="3.5" fill="#6B4710"/>
+                <text class="lever-word lever-word-hi" x="200" y="82">HOLD TO BRAKE</text>
+                <text class="lever-word" x="200" y="80">HOLD TO BRAKE</text>
+              </g>
+            </svg>
+          </button>
+          <p class="key-hint">Hold Space</p>
+        </div>
+
+        <div class="spectate-control" id="spectate-control" hidden>
+          <p>You're watching this flight.</p>
+          <div class="spectate-actions" id="spectate-actions"></div>
         </div>
       </div>
 
-      <details class="card deck" id="deck">
-        <summary>Flight deck</summary>
+      <aside class="deck paper" id="deck" hidden aria-label="Server telemetry">
         <dl class="deck-list">
           <div><dt>Server tick</dt><dd id="deck-hz">30.0 Hz</dd></div>
           <div><dt>Your ping</dt><dd id="deck-ping">measuring</dd></div>
-          <div><dt>Crew connected</dt><dd id="deck-crew">1</dd></div>
-          <div><dt>Instance up</dt><dd id="deck-up">00:00</dd></div>
-          <div><dt>Flights flown on this instance</dt><dd id="deck-flights">0</dd></div>
+          <div><dt>Instance</dt><dd id="deck-inst">-</dd></div>
+          <div><dt>Instance up</dt><dd id="deck-up">0:00</dd></div>
+          <div><dt>Flights on it</dt><dd id="deck-flights">0</dd></div>
         </dl>
-      </details>
+        <p class="deck-hint">Backtick hides this.</p>
+      </aside>
     </section>
 
     <!-- Countdown -->
     <div class="countdown" id="countdown" aria-hidden="true" hidden></div>
   </main>
 
-  <!-- Receipt -->
-  <dialog id="receipt" class="receipt-dialog" aria-labelledby="receipt-title">
-    <article class="slip" id="slip">
-      <h2 id="receipt-title">Landing receipt</h2>
-      <div id="slip-body"></div>
-    </article>
-    <div class="receipt-actions">
-      <button type="button" class="pill primary" id="btn-again" autofocus>Fly again</button>
-      <span class="copy">
-        <button type="button" class="pill" id="btn-copy-receipt">Copy receipt link</button>
-        <span class="tip" role="status"></span>
-      </span>
-      <a class="pill primary" id="btn-own" href="/" hidden>Start your own flight</a>
+  <!-- Receipt: prints out of a little machine -->
+  <dialog id="receipt" class="printer-dialog" aria-labelledby="receipt-title">
+    <div class="printout">
+      <article class="thermal" id="slip">
+        <h2 id="receipt-title" class="visually-hidden">Landing receipt</h2>
+        <div id="slip-body" class="thermal-body"></div>
+        <div class="stamp" id="stamp" hidden><span class="stamp-word" id="stamp-word"></span><span class="stamp-note" id="stamp-note"></span></div>
+      </article>
+    </div>
+    <div class="printer">
+      <div class="printer-slot" aria-hidden="true"><span class="printer-led" id="printer-led"></span></div>
+      <div class="printer-keys">
+        <button type="button" class="ticket small" id="btn-again"><span class="ticket-main">Fly again</span></button>
+        <a class="ticket small" id="btn-own" href="/" hidden><span class="ticket-main">Start your own flight</span></a>
+        <span class="copy">
+          <button type="button" class="stamp-btn small" id="btn-copy-receipt">Copy link</button>
+          <span class="tip" role="status"></span>
+        </span>
+        <span class="copy">
+          <button type="button" class="stamp-btn small" id="btn-save-receipt">Save picture</button>
+          <span class="tip" role="status"></span>
+        </span>
+      </div>
     </div>
   </dialog>
 
   <!-- How it works -->
-  <dialog id="how" class="sheet" aria-labelledby="how-title" closedby="any">
+  <dialog id="how" class="sheet paper" aria-labelledby="how-title" closedby="any">
     <h2 id="how-title">How it works</h2>
-    <p>One long-running server process simulates the sleigh thirty times a second. Every device is a window onto that one sleigh: it sends only its own input and draws what the server says happened. One person holds the reins, one holds the brake, and the autopilot covers the brake until a second person turns up.</p>
+    <p>There is one sleigh, and it lives on the server. A single Netlify Server process steps the flight thirty times a second. Both seats, the reins and the brake, are plugged into that same process, so every screen shows the exact same sleigh. Your device only sends what your hands are doing.</p>
     <svg class="diagram" viewBox="0 0 520 190" role="img" aria-labelledby="diagram-title">
-      <title id="diagram-title">Two phones send reins and brake input to one server process, which sends the same sleigh back to every screen.</title>
+      <title id="diagram-title">The reins and the brake send input to one server process, which sends the same sleigh back to every screen and saves it to Netlify Blobs.</title>
       <g class="d-paper">
-        <rect x="190" y="52" width="140" height="86" rx="14"/>
-        <rect x="18" y="20" width="110" height="60" rx="14"/>
-        <rect x="18" y="110" width="110" height="60" rx="14"/>
-        <rect x="392" y="65" width="110" height="60" rx="14"/>
+        <path d="M190 54 L330 50 L333 136 L192 140 Z"/>
+        <path d="M18 22 L128 20 L129 80 L19 82 Z"/>
+        <path d="M18 112 L127 110 L129 170 L19 171 Z"/>
+        <path d="M392 64 L502 66 L501 126 L391 125 Z"/>
       </g>
       <g class="d-text">
-        <text x="260" y="88">Netlify Server</text>
-        <text x="260" y="110" class="d-small">one sleigh, 30 Hz</text>
-        <text x="73" y="47">Phone</text><text x="73" y="66" class="d-small">reins</text>
-        <text x="73" y="137">Phone</text><text x="73" y="156" class="d-small">brake</text>
+        <text x="261" y="90">Netlify Server</text>
+        <text x="261" y="112" class="d-small">one sleigh, 30 Hz</text>
+        <text x="73" y="48">Laptop</text><text x="73" y="67" class="d-small">reins</text>
+        <text x="73" y="138">Phone</text><text x="73" y="157" class="d-small">brake</text>
         <text x="447" y="92">Big screen</text><text x="447" y="111" class="d-small">watching</text>
       </g>
       <g class="d-lines">
         <path d="M128 50 C160 50 160 80 190 82"/>
         <path d="M128 140 C160 140 160 110 190 108"/>
-        <path d="M330 95 L392 95"/>
+        <path d="M333 95 L391 95"/>
+        <path d="M261 140 L261 168" class="d-dash"/>
       </g>
       <g class="d-labels">
         <text x="150" y="40">input</text>
         <text x="150" y="170">input</text>
-        <text x="361" y="86">sleigh</text>
+        <text x="362" y="86">sleigh</text>
+        <text x="300" y="182">Blobs, every 2 s</text>
       </g>
     </svg>
-    <p class="help">Receipts and tonight's board are saved with Netlify Blobs. Rooms live only in the server's memory, so if the instance is replaced your devices reconnect and you start a fresh flight.</p>
-    <form method="dialog"><button class="pill" autofocus>Close</button></form>
+    <p>Every two seconds, and again when the platform retires an instance, the server writes each live flight to Netlify Blobs. If your devices reconnect to a fresh instance, it reads the flight back and you carry on from the same roof. Receipts and tonight's board live in Blobs too.</p>
+    <dl class="how-live" id="how-live">
+      <div><dt>Server tick</dt><dd id="how-hz">-</dd></div>
+      <div><dt>Your ping</dt><dd id="how-ping">-</dd></div>
+      <div><dt>Instance</dt><dd id="how-inst">-</dd></div>
+      <div><dt>Flights restored from Blobs</dt><dd id="how-restored">0</dd></div>
+    </dl>
+    <form method="dialog"><button class="stamp-btn" autofocus>Close</button></form>
   </dialog>
 
   <!-- Flight gone / connection problems -->
-  <dialog id="gone" class="sheet" aria-labelledby="gone-title">
+  <dialog id="gone" class="sheet paper" aria-labelledby="gone-title">
     <h2 id="gone-title">That flight has gone</h2>
-    <p id="gone-text">The server instance that held this sleigh was replaced, and the sleigh went with it. Rooms only live in that one process's memory.</p>
-    <div class="actions">
-      <button type="button" class="pill primary" id="btn-new-flight" autofocus>Start a new flight</button>
-      <a class="pill" href="/">Back to the start</a>
+    <p id="gone-text">We couldn't find this sleigh on the server or in storage.</p>
+    <div class="sheet-actions">
+      <button type="button" class="ticket small" id="btn-new-flight" autofocus><span class="ticket-main">Start a new flight</span></button>
+      <a class="ink-link" href="/">Back to the start</a>
     </div>
   </dialog>
 </body>

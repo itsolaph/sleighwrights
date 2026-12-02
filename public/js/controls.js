@@ -1,16 +1,18 @@
-// Local input for whichever seat this device holds. The handle and pedal move
-// immediately; the value goes to the server at most 20 times a second, and
-// only when it changes.
+// Local input for whichever seat this device holds. The rein grip and the
+// brake lever move immediately; the value goes to the server at most 20 times
+// a second, and only when it changes.
 
 const SEND_GAP_MS = 50;
+const canVibrate = typeof navigator !== "undefined" && "vibrate" in navigator;
 
 export class Controls {
-  constructor({ send, track, thumb, pedal, pedalPlate }) {
+  constructor({ send, track, thumb, ropes, pedal, onBrakeStart }) {
     this.sendFn = send;
     this.track = track;
     this.thumb = thumb;
+    this.ropes = ropes;
     this.pedal = pedal;
-    this.pedalPlate = pedalPlate;
+    this.onBrakeStart = onBrakeStart;
     this.seat = "spectator";
     this.enabled = false;
     this.r = 0;
@@ -20,7 +22,11 @@ export class Controls {
     this.dragR = 0;
     this.pressing = false;
     this.keyBrake = false;
+    this.wasHeld = false;
+    this.buzzAt = 0;
+    this.usedKeys = false;
     this.last = { r: 0, b: 0, at: 0 };
+    this.painted = { r: NaN, b: NaN, h: 0 };
     this.bind();
   }
 
@@ -30,6 +36,7 @@ export class Controls {
     this.r = 0;
     this.b = 0;
     this.last = { r: 0, b: 0, at: 0 };
+    this.painted.r = NaN;
     this.paint();
   }
 
@@ -43,6 +50,10 @@ export class Controls {
     }
   }
 
+  get held() {
+    return this.enabled && (this.pressing || this.keyBrake);
+  }
+
   bind() {
     const typing = (e) => e.target.closest?.("input, textarea, select, dialog[open]") || document.querySelector("dialog[open]");
     addEventListener("keydown", (e) => {
@@ -50,9 +61,11 @@ export class Controls {
       const k = e.code;
       if (["KeyW", "KeyS", "ArrowUp", "ArrowDown"].includes(k)) {
         this.keys.add(k);
+        this.usedKeys = true;
         e.preventDefault();
       } else if (k === "Space") {
         this.keyBrake = true;
+        this.usedKeys = true;
         e.preventDefault();
       }
     });
@@ -67,10 +80,10 @@ export class Controls {
       this.dragging = false;
     });
 
-    // Rein handle: drag vertically, springs back to the middle on release.
+    // Rein grip: drag vertically anywhere on the track, springs back on release.
     const fromPointer = (e) => {
       const rect = this.track.getBoundingClientRect();
-      const half = rect.height / 2 - 22;
+      const half = rect.height / 2 - 30;
       return Math.max(-1, Math.min(1, -(e.clientY - (rect.top + rect.height / 2)) / half));
     };
     this.track.addEventListener("pointerdown", (e) => {
@@ -86,8 +99,11 @@ export class Controls {
     this.track.addEventListener("pointerup", endDrag);
     this.track.addEventListener("pointercancel", endDrag);
     this.track.addEventListener("lostpointercapture", endDrag);
+    this.track.addEventListener("keydown", (e) => {
+      if (e.code === "ArrowUp" || e.code === "ArrowDown") e.preventDefault();
+    });
 
-    // Pedal: press and hold; pressure builds over 250 ms.
+    // Brake lever: press and hold; pressure builds over a quarter second.
     this.pedal.addEventListener("pointerdown", (e) => {
       this.pedal.setPointerCapture(e.pointerId);
       this.pressing = true;
@@ -120,8 +136,18 @@ export class Controls {
         this.r = approach(this.r, target, rate * dt);
       }
     } else if (this.seat === "brake") {
-      const held = active && (this.pressing || this.keyBrake);
+      const held = this.held;
       this.b = approach(this.b, held ? 1 : 0, (held ? 4 : 8) * dt);
+      if (held && !this.wasHeld) {
+        this.onBrakeStart?.();
+        if (canVibrate) navigator.vibrate(18);
+        this.buzzAt = performance.now();
+      } else if (held && canVibrate && performance.now() - this.buzzAt > 150) {
+        // a low rumble while the runners scrape
+        navigator.vibrate(9);
+        this.buzzAt = performance.now();
+      }
+      this.wasHeld = held;
     }
     this.paint();
     this.maybeSend();
@@ -142,11 +168,38 @@ export class Controls {
   }
 
   paint() {
-    const half = this.track.clientHeight / 2 - 22;
-    this.thumb.style.setProperty("--rein-y", `${(-this.r * half).toFixed(1)}px`);
+    if (this.seat === "reins") this.paintReins();
+    if (this.seat === "brake" && this.b !== this.painted.b) {
+      this.painted.b = this.b;
+      this.pedal.style.setProperty("--press", this.b.toFixed(3));
+      this.pedal.setAttribute("aria-pressed", this.b > 0.05 ? "true" : "false");
+    }
+  }
+
+  paintReins() {
+    const w = this.track.clientWidth;
+    const h = this.track.clientHeight;
+    if (!w || (this.r === this.painted.r && h === this.painted.h)) return;
+    this.painted.r = this.r;
+    this.painted.h = h;
+    const half = h / 2 - 30;
+    const y = -this.r * half;
+    this.thumb.style.setProperty("--rein-y", `${y.toFixed(1)}px`);
+    // climbing pulls the grip narrow; diving lets it go wide
+    this.thumb.style.setProperty("--rein-sx", (1 - Math.max(0, this.r) * 0.06).toFixed(3));
     this.track.setAttribute("aria-valuenow", this.r.toFixed(2));
-    this.pedal.style.setProperty("--press", this.b.toFixed(3));
-    this.pedal.setAttribute("aria-pressed", this.b > 0.05 ? "true" : "false");
+    this.track.toggleAttribute("data-taut", this.r > 0.3);
+    const gw = this.thumb.offsetWidth || 112;
+    const cy = h / 2 + y;
+    const top = -26;
+    const slack = 26 * (1 - Math.max(0, this.r)) + 10 * Math.max(0, -this.r);
+    const [a, b] = this.ropes;
+    const ax = w / 2 - Math.min(44, w * 0.18);
+    const bx = w / 2 + Math.min(44, w * 0.18);
+    const lx = w / 2 - gw / 2 - 2;
+    const rx = w / 2 + gw / 2 + 2;
+    a.setAttribute("d", `M${ax} ${top} Q${(ax + lx) / 2 - slack} ${(top + cy) / 2} ${lx} ${cy}`);
+    b.setAttribute("d", `M${bx} ${top} Q${(bx + rx) / 2 + slack} ${(top + cy) / 2} ${rx} ${cy}`);
   }
 }
 

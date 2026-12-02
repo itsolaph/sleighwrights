@@ -1,10 +1,11 @@
 // Sleighwrights server: one long-running Netlify Server process owns every
 // sleigh. It holds the rooms in memory, simulates them at 30 Hz and talks to
-// every device over WebSockets. Blobs keeps the receipts and tonight's board.
+// every device over WebSockets. Blobs keeps the receipts, tonight's board, and
+// a snapshot of every live room so a flight survives an instance swap.
 
 import { getWebSockets, onShutdown, upgradeWebSocket } from "@netlify/server";
-import { allSockets, cleanName, createRoom, deckFor, getRoom, roomCount, stats, type Room, type Seat } from "./rooms.ts";
-import { getBoard, loadReceipt } from "./receipts.ts";
+import { allSockets, cleanName, createRoom, deckFor, getRoom, restoreRoom, roomCount, saveAll, stats, INSTANCE, type Room, type Seat } from "./rooms.ts";
+import { getBoardView, loadReceipt } from "./receipts.ts";
 import { TICK_HZ, makeWorld } from "./sim.ts";
 
 const json = (body: unknown, status = 200) =>
@@ -21,7 +22,7 @@ export default async (req: Request) => {
     return connect(req, url);
   }
   if (path === "/api/health") {
-    return json({ ok: true, uptime: Math.floor(process.uptime()), rooms: roomCount(), sockets: allSockets(), flights: stats.flights, tickHz: TICK_HZ });
+    return json({ ok: true, uptime: Math.floor(process.uptime()), rooms: roomCount(), sockets: allSockets(), flights: stats.flights, tickHz: TICK_HZ, inst: INSTANCE, restored: stats.restored });
   }
   if (path === "/api/town") {
     // Tonight's town for the start screen: same street for everyone, changes daily.
@@ -29,14 +30,15 @@ export default async (req: Request) => {
     return json({ world: makeWorld(day * 7919 + 17) });
   }
   if (path === "/api/board") {
-    return json({ board: await getBoard() });
+    return json(await getBoardView());
   }
   if (path.startsWith("/api/receipt/")) {
     const r = await loadReceipt(path.slice("/api/receipt/".length));
     return r ? json({ receipt: r }) : json({ error: "No receipt with that id" }, 404);
   }
   if (path.startsWith("/api/room/")) {
-    const room = getRoom(path.slice("/api/room/".length));
+    const code = path.slice("/api/room/".length);
+    const room = getRoom(code) ?? (/^[A-Za-z]{4}$/.test(code) ? await restoreRoom(code) : null);
     return room ? json({ code: room.code, crew: room.connected().length }) : json({ error: "No flight with that code" }, 404);
   }
   return json({ error: "Not found" }, 404);
@@ -50,28 +52,34 @@ function connect(req: Request, url: URL): Response {
   const want = seatParam && SEATS.includes(seatParam) ? seatParam : null;
   const code = (url.searchParams.get("room") ?? "").toUpperCase();
 
+  // `room` is only set once this socket has joined, so messages that arrive
+  // while a room is being restored from Blobs are ignored harmlessly.
   let room: Room | undefined | null;
-  socket.onopen = () => {
+  socket.onopen = async () => {
+    let target: Room | null | undefined;
     if (url.searchParams.get("create") === "1") {
-      room = createRoom();
-      if (!room) {
+      target = createRoom();
+      if (!target) {
         socket.send(JSON.stringify({ type: "error", message: "The sky is full right now. Try again in a minute." }));
         socket.close(4003, "full");
         return;
       }
     } else {
-      room = /^[A-Z]{4}$/.test(code) ? getRoom(code) : undefined;
-      if (!room) {
+      target = /^[A-Z]{4}$/.test(code) ? getRoom(code) ?? (await restoreRoom(code)) : undefined;
+      if (socket.readyState !== 1) return; // gave up while we looked
+      if (!target) {
         socket.send(JSON.stringify({ type: "gone", code }));
         socket.close(4004, "no such room");
         return;
       }
     }
-    const member = room.join(socket, cid, name, want);
+    const member = target.join(socket, cid, name, want);
     if (!member) {
       socket.send(JSON.stringify({ type: "error", message: "This flight already has ten devices on it." }));
       socket.close(4003, "full");
+      return;
     }
+    room = target;
   };
 
   socket.onmessage = (e) => {
@@ -117,10 +125,22 @@ function connect(req: Request, url: URL): Response {
   return response;
 }
 
-// When the platform retires this instance, tell every client to reconnect.
-// Code 1012 ("service restart") makes them reconnect straight away; the new
-// instance starts with no rooms, and the client explains that plainly.
+// When the platform retires this instance, save every room to Blobs, then tell
+// every client to reconnect. Code 1012 ("service restart") makes them come
+// straight back; the next instance finds each room in Blobs and carries on.
+let finalSave: Promise<void> | null = null;
+const saveOnce = () => (finalSave ??= saveAll(1500));
+
+process.once("SIGTERM", () => {
+  // If nothing else handles SIGTERM, keep the default (exit) once rooms are saved.
+  const alone = process.listenerCount("SIGTERM") === 0;
+  void saveOnce().finally(() => {
+    if (alone) process.kill(process.pid, "SIGTERM");
+  });
+});
+
 onShutdown(async ({ drained }) => {
+  await saveOnce();
   for (const ws of getWebSockets()) {
     try {
       ws.close(1012, "Server instance restarting");

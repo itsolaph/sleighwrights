@@ -1,16 +1,31 @@
 // The cut-paper town at blue hour, drawn procedurally. World units have y up;
 // the ground is y = 0. Three paper layers (far, mid, near) with seeded jagged
-// edges and one drop-shadow system, two depths of snow, lamplit windows,
-// a lacquer-red sleigh and its reindeer.
+// edges and one hard paper shadow, two depths of snow, lamplit windows, a
+// street of shops to deliver to, a lacquer-red sleigh and its reindeer.
 
 const C = {
   skyTop: "#1F3B73", skyLow: "#E7A6A1",
   far: "#3D5584", mid: "#2C3F66", near: "#1C2A47",
   snow: "#F4F6FA", window: "#FFCF70", sleigh: "#C8102E",
-  shadow: "rgba(0,0,0,0.18)", darkWindow: "#26365A",
+  shadow: "rgba(6,12,28,0.42)", darkWindow: "#26365A",
+  wood: "#7A4A26", brass: "#D9A93E", fast: "#E2483A", feather: "#E8F4E4",
 };
 const DISPLAY = "'Bricolage Grotesque', 'Atkinson Hyperlegible', sans-serif";
 const BODY = "'Atkinson Hyperlegible', sans-serif";
+const CONFETTI = ["#C8102E", "#FFCF70", "#F4F6FA", "#E7A6A1", "#6FB7A8", "#3D5584"];
+
+// Shops for the three delivery houses. Each has its own paper, sign and front.
+const SHOPS = {
+  toys: { sign: "Toys", paper: "#22355E", awning: ["#C8102E", "#F4F6FA"], display: "toys", upper: "round", hang: true },
+  bakery: { sign: "Bakery", paper: "#2B2F58", awning: ["#B8743A", "#F3E1BF"], display: "loaves", upper: "arch", hang: true },
+  post: { sign: "Post Office", paper: "#1E3550", awning: null, display: "parcels", upper: "grid", clock: true, postbox: true },
+  clocks: { sign: "Clockmaker", paper: "#2A2C52", awning: ["#2C3F66", "#FFCF70"], display: "clocks", upper: "tall", bigClock: true },
+  books: { sign: "Books", paper: "#21384F", awning: null, display: "books", upper: "grid", bay: true },
+  sweets: { sign: "Sweets", paper: "#2E2E5A", awning: ["#E7A6A1", "#F4F6FA"], display: "jars", upper: "round", hang: true },
+};
+const SHOP_KEYS = Object.keys(SHOPS);
+// landing feel thresholds (mirrors the server's grading closely enough to draw a dial)
+const SAFE = { vx: 100, vy: 90 };
 
 function rng(seed) {
   let s = seed >>> 0;
@@ -54,6 +69,53 @@ function jaggedPath(points, rand, step = 10, amp = 0.9, closed = true) {
   return p;
 }
 
+function circlePoints(cx, cy, r, n, rand, wob) {
+  const pts = [];
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    const rr = r + (rand() * 2 - 1) * wob;
+    pts.push([cx + Math.cos(a) * rr, cy + Math.sin(a) * rr]);
+  }
+  return pts;
+}
+
+/** A tile of paper tooth: light and dark specks with a few fibres. */
+function makeGrain() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 96;
+  const g = c.getContext("2d");
+  const rand = rng(31337);
+  for (let i = 0; i < 900; i++) {
+    const dark = rand() < 0.55;
+    g.fillStyle = dark ? `rgba(0,0,0,${(0.05 + rand() * 0.07).toFixed(3)})` : `rgba(255,255,255,${(0.04 + rand() * 0.06).toFixed(3)})`;
+    g.fillRect(rand() * 96, rand() * 96, 1 + rand() * 1.2, 1 + rand() * 1.2);
+  }
+  g.strokeStyle = "rgba(255,255,255,0.05)";
+  g.lineWidth = 0.7;
+  for (let i = 0; i < 14; i++) {
+    const x = rand() * 96;
+    const y = rand() * 96;
+    g.beginPath();
+    g.moveTo(x, y);
+    g.quadraticCurveTo(x + rand() * 10 - 5, y + rand() * 10 - 5, x + rand() * 16 - 8, y + rand() * 16 - 8);
+    g.stroke();
+  }
+  return c;
+}
+
+function flakePath() {
+  // a small cut-paper snowflake: six blunt arms
+  const p = new Path2D();
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const b = a + Math.PI / 6;
+    p.lineTo(Math.cos(a) * 1, Math.sin(a) * 1);
+    p.lineTo(Math.cos(b) * 0.42, Math.sin(b) * 0.42);
+  }
+  p.closePath();
+  return p;
+}
+
 export class Scene {
   constructor(canvas, { reducedMotion = false } = {}) {
     this.canvas = canvas;
@@ -70,6 +132,7 @@ export class Scene {
     this.houses = [];
     this.layers = [];
     this.particles = [];
+    this.confetti = [];
     this.words = [];
     this.flakes = [];
     this.stars = [];
@@ -80,6 +143,12 @@ export class Scene {
     this.idleDir = 1;
     this.lastCamX = 0;
     this.smokeClock = 0;
+    this.crew = { reins: null, brake: null, ap: true, me: null };
+    this.hint = null;
+    this.fx = { hit: 0, frozen: null, shake: 0, squash: 0, sx: 0, sy: 0 };
+    this.grainTile = makeGrain();
+    this.grain = this.ctx.createPattern(this.grainTile, "repeat");
+    this.flake = flakePath();
     this.resize();
     new ResizeObserver(() => this.resize()).observe(canvas);
     this.makeSnow();
@@ -103,6 +172,7 @@ export class Scene {
     this.skyGrad = g;
     const rand = rng(99);
     this.stars = Array.from({ length: 60 }, () => ({ x: rand(), y: rand() * 0.5, r: 0.6 + rand() * 1.1, p: rand() * 6 }));
+    this.moonKey = "";
   }
 
   setView(view) {
@@ -110,11 +180,15 @@ export class Scene {
     this.resize();
   }
 
+  setCrew(crew) {
+    this.crew = crew;
+  }
+
   makeSnow() {
     const rand = rng(7);
     this.flakes = [];
-    for (let i = 0; i < 90; i++) this.flakes.push({ x: rand(), y: rand(), r: 0.9 + rand() * 0.9, v: 16 + rand() * 16, s: rand() * 6, depth: 0 });
-    for (let i = 0; i < 36; i++) this.flakes.push({ x: rand(), y: rand(), r: 2 + rand() * 1.6, v: 38 + rand() * 30, s: rand() * 6, depth: 1 });
+    for (let i = 0; i < 90; i++) this.flakes.push({ x: rand(), y: rand(), r: 0.9 + rand() * 0.9, v: 16 + rand() * 16, s: rand() * 6, depth: 0, rot: rand() * 6 });
+    for (let i = 0; i < 36; i++) this.flakes.push({ x: rand(), y: rand(), r: 2.6 + rand() * 2, v: 38 + rand() * 30, s: rand() * 6, depth: 1, rot: rand() * 6 });
   }
 
   replayIntro() {
@@ -125,13 +199,30 @@ export class Scene {
 
   setWorld(world) {
     this.world = world;
+    this.particles = [];
+    this.confetti = [];
+    this.words = [];
     const rand = rng(world.seed ^ 0xa11ce);
+    // three different shops, picked by the seed
+    const order = [...SHOP_KEYS];
+    const r2 = rng(world.seed ^ 0x5409);
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(r2() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    this.shopOf = new Map(world.deliveries.map((h, k) => [h, order[k]]));
     this.houses = world.houses.map((h) => this.buildHouse(h, rng(world.seed + h.i * 7919)));
     this.ground = jaggedPath(this.groundPoints(world, rand), rand, 16, 1.2);
     this.layers = [
       this.buildBackLayer(world, rand, 0.25, C.far, 0),
       this.buildBackLayer(world, rand, 0.55, C.mid, 1),
     ];
+  }
+
+  /** "Bakery", "Toys"... for a delivery house index, or null. */
+  shopName(houseIndex) {
+    const k = this.shopOf?.get(houseIndex);
+    return k ? SHOPS[k].sign : null;
   }
 
   groundPoints(world, rand) {
@@ -159,7 +250,6 @@ export class Scene {
         const base = 150 + Math.sin(x / 310 + ph) * 46 + Math.sin(x / 97) * 14 - 4;
         const kind = rand();
         if (kind < 0.07) {
-          // church with a spire
           const w = 46;
           shapes.addPath(jaggedPath([[x, base], [x, base + 50], [x + w / 2, base + 76], [x + w, base + 50], [x + w, base]], rand, 8, 0.8));
           shapes.addPath(jaggedPath([[x + w - 16, base + 40], [x + w - 16, base + 98], [x + w - 8, base + 140], [x + w, base + 98], [x + w, base + 40]], rand, 8, 0.6));
@@ -175,7 +265,6 @@ export class Scene {
         }
       }
     } else {
-      // a row of roofs and pines
       const pts = [[start, -300], [start, 40]];
       let x = start;
       while (x < span) {
@@ -208,9 +297,11 @@ export class Scene {
   }
 
   buildHouse(h, rand) {
+    const shopKey = this.shopOf.get(h.i) ?? null;
+    const shop = shopKey ? SHOPS[shopKey] : null;
     const body = [[h.x0, -12], ...h.roof, [h.x1, -12]];
     if (h.roof[h.roof.length - 1][1] !== h.wall) body.splice(body.length - 1, 0, [h.x1, h.wall]);
-    const path = jaggedPath(body, rand, 10, 0.8);
+    const path = jaggedPath(body, rand, 9, 1.15);
     const snow = [];
     for (let i = 0; i < h.roof.length - 1; i++) {
       const [ax, ay] = h.roof[i];
@@ -223,22 +314,35 @@ export class Scene {
     if (h.chimney) {
       const c = h.chimney;
       const base = Math.min(roofAt(h.roof, c.x0), roofAt(h.roof, c.x1)) - 4;
-      chimney = jaggedPath([[c.x0, base], [c.x0, c.top], [c.x0 - 3, c.top], [c.x0 - 3, c.top + 7], [c.x1 + 3, c.top + 7], [c.x1 + 3, c.top], [c.x1, c.top], [c.x1, base]], rand, 8, 0.4);
+      chimney = jaggedPath([[c.x0, base], [c.x0, c.top], [c.x0 - 3, c.top], [c.x0 - 3, c.top + 7], [c.x1 + 3, c.top + 7], [c.x1 + 3, c.top], [c.x1, c.top], [c.x1, base]], rand, 8, 0.5);
     }
-    // windows on a loose grid; some never light
-    const windows = [];
     const w = h.x1 - h.x0;
-    const cols = Math.max(1, Math.floor((w - 30) / 46));
-    const gap = (w - cols * 18) / (cols + 1);
-    for (let row = 0, y = 30; y + 26 < h.wall - 12; row++, y += 50) {
+    const windows = [];
+    const style = shop ? shop.upper : ["grid", "arch", "round", "tall", "shutter", "grid", "arch"][Math.floor(rand() * 7)];
+    const startY = shop ? 92 : 30;
+    const cols = Math.max(1, Math.floor((w - 30) / (style === "tall" ? 40 : 46)));
+    const ww = style === "tall" ? 14 : style === "round" ? 20 : 18;
+    const wh = style === "tall" ? 34 : style === "round" ? 20 : 24;
+    const gap = (w - cols * ww) / (cols + 1);
+    for (let row = 0, y = startY; y + wh + 2 < h.wall - 12; row++, y += 50) {
       for (let c = 0; c < cols; c++) {
-        if (row === 0 && c === Math.floor(cols / 2) && !h.delivery) continue;
-        const lit = h.delivery || rand() < 0.75;
-        windows.push({ x: h.x0 + gap + c * (18 + gap), y, w: 18, h: 24, on: lit ? 0.4 + rand() * rand() * 7 : Infinity, flick: rand() * 100 });
+        if (!shop && row === 0 && c === Math.floor(cols / 2)) continue;
+        if (shop?.bigClock && row === 0 && Math.abs(c - (cols - 1) / 2) < 1) continue;
+        if (shop?.bay && row === 0 && Math.abs(c - (cols - 1) / 2) < 1) continue;
+        const lit = shop || rand() < 0.72;
+        windows.push({ x: h.x0 + gap + c * (ww + gap), y, w: ww, h: wh, style, on: lit ? 0.4 + rand() * rand() * 7 : Infinity });
       }
     }
     const doorX = h.x0 + w / 2 - 11;
-    return { h, path, snow, chimney, windows, door: { x: doorX, w: 22, h: 34 } };
+    // shop dressing: props that change the outline (awnings and signs stick out)
+    let deco = null;
+    if (shop) {
+      const props = [];
+      const r3 = rng(h.i * 131 + 7);
+      for (let i = 0; i < 9; i++) props.push(r3());
+      deco = { key: shopKey, shop, props };
+    }
+    return { h, path, snow, chimney, windows, door: { x: doorX, w: 22, h: 34 }, deco };
   }
 
   // ---------- events from the server ----------
@@ -247,42 +351,114 @@ export class Scene {
     if (!sleigh) return;
     const x = sleigh.x;
     const y = sleigh.y;
+    const motion = !this.reduced;
     if (e.e === "land") {
-      this.word(e.q === "clean" ? "Clean landing" : "Bumpy, but delivered", x, y + 70, true);
-      this.puff(x, y, e.q === "clean" ? 18 : 34);
+      const touch = e.touch ?? (e.q === "clean" ? "firm" : "thud");
+      const word = touch === "feather" ? "Feather!" : touch === "firm" ? "Firm" : "Thud!";
+      this.word(word, x, y + 124, touch === "thud" ? "thud" : "big");
+      if (e.pts != null) this.word(`+${e.pts}`, x + 4, y + 98, "pts");
+      if (e.chimney) this.word("Down the chimney", x, y + 156, "small");
+      if (e.streak > 1) this.word(`${e.streak} in a row`, x, y + 180, "small");
+      const n = touch === "thud" ? 46 : touch === "firm" ? 26 : 16;
+      this.puff(x, y, motion ? n : 8, touch === "thud" ? 1.5 : 1);
+      if (motion) {
+        const impact = e.impact ?? (touch === "thud" ? 120 : 50);
+        this.fx.hit = touch === "thud" ? 0.12 : 0.07;
+        this.fx.frozen = sleigh;
+        this.fx.shake = clamp(impact / 14, 1.5, touch === "thud" ? 12 : 6);
+        this.fx.squash = touch === "feather" ? 0.5 : 1;
+      }
+      // the elves lob the gift into the chimney
+      const h = this.world.houses[e.h];
+      if (h?.chimney) {
+        const c = h.chimney;
+        this.particles.push({ kind: "gift", x0: x - 14, y0: y + 30, x1: (c.x0 + c.x1) / 2, y1: c.top + 6, age: 0, life: 0.65, x: x, y: y });
+      }
     } else if (e.e === "bounce") {
-      this.word(e.what === "chimney" ? "Chimney!" : "Bounce", x, y + 60, false);
-      this.puff(x, y, 14);
+      this.word(e.what === "chimney" ? "Chimney!" : "Bump", x, y + 104, "small");
+      this.puff(x, y, motion ? 14 : 5);
+      if (motion) this.fx.shake = Math.max(this.fx.shake, 4);
     } else if (e.e === "ground") {
-      this.word("Up out of the snow", x, y + 70, false);
-      this.puff(x, y, 30);
+      this.word("Snowbank!", x, y + 104, "small");
+      this.puff(x, y, motion ? 30 : 8, 1.3);
+      if (motion) this.fx.shake = Math.max(this.fx.shake, 5);
     } else if (e.e === "turn") {
-      this.word("Reindeer swing round", x, y + 70, false);
+      this.word("Reindeer swing round", x, y + 104, "small");
+    } else if (e.e === "takeoff") {
+      this.puff(x, y, motion ? 14 : 4, 0.8);
+    } else if (e.e === "gust" && e.on) {
+      this.word("Tailwind", x, y + 104, "small");
+    } else if (e.e === "updraft" && e.on) {
+      this.word("Chimney updraft", x, y + 104, "small");
     }
   }
 
-  word(text, x, y, big) {
-    this.words.push({ text, x, y, t: performance.now(), big });
-    if (this.words.length > 4) this.words.shift();
+  word(text, x, y, kind = "small") {
+    this.words.push({ text, x, y, t: performance.now(), kind });
+    if (this.words.length > 6) this.words.shift();
   }
 
-  puff(x, y, n) {
+  puff(x, y, n, power = 1) {
     const rand = Math.random;
     for (let i = 0; i < n; i++) {
-      this.particles.push({ kind: "puff", x: x + (rand() - 0.5) * 50, y: y + rand() * 6, vx: (rand() - 0.5) * 120, vy: 30 + rand() * 90, life: 0.7 + rand() * 0.5, age: 0, r: 2 + rand() * 4 });
+      const a = Math.PI * (0.1 + rand() * 0.8);
+      const sp = (60 + rand() * 120) * power;
+      this.particles.push({ kind: "puff", x: x + (rand() - 0.5) * 50, y: y + rand() * 6, vx: Math.cos(a) * sp * (rand() < 0.5 ? -1 : 1), vy: Math.sin(a) * sp * 0.8, life: 0.6 + rand() * 0.6, age: 0, r: 2 + rand() * 4.5 });
+    }
+  }
+
+  /** The ending: paper confetti bursts over the town. Calls onBurst for each pop. */
+  celebrate(onBurst) {
+    const bursts = this.reduced ? 1 : 6;
+    for (let b = 0; b < bursts; b++) {
+      setTimeout(() => {
+        const x = this.W * (0.16 + Math.random() * 0.68);
+        const y = this.H * (0.14 + Math.random() * 0.3);
+        const n = this.reduced ? 26 : 70;
+        for (let i = 0; i < n; i++) {
+          const a = Math.random() * Math.PI * 2;
+          const sp = this.reduced ? 0 : 140 + Math.random() * 260;
+          this.confetti.push({
+            x: this.reduced ? Math.random() * this.W : x, y: this.reduced ? -10 - Math.random() * this.H * 0.3 : y,
+            vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 60,
+            rot: Math.random() * 6, vr: (Math.random() - 0.5) * 14,
+            w: 8 + Math.random() * 8, h: 4 + Math.random() * 5,
+            color: CONFETTI[Math.floor(Math.random() * CONFETTI.length)],
+            age: 0, life: 2.6 + Math.random() * 1.4, ph: Math.random() * 6,
+          });
+        }
+        onBurst?.(b);
+      }, b * 320);
     }
   }
 
   // ---------- frame ----------
 
-  frame(now, snap, local = {}) {
-    const dt = Math.min(0.05, (now - this.lastT) / 1000);
+  frame(now, snapIn, local = {}) {
+    let dt = Math.min(0.05, (now - this.lastT) / 1000);
     this.lastT = now;
     const ctx = this.ctx;
     const { W, H, dpr } = this;
     if (!W || !this.world) return;
     const t = (now - this.t0) / 1000;
     const intro = this.reduced ? 10 : (now - this.introAt) / 1000;
+
+    // hit-stop: hold the sleigh and the particles for a beat on touchdown
+    let snap = snapIn;
+    let simDt = dt;
+    if (this.fx.hit > 0) {
+      this.fx.hit -= dt;
+      snap = this.fx.frozen ?? snapIn;
+      simDt = 0;
+    }
+    if (this.fx.shake > 0.1) {
+      this.fx.sx = (Math.random() * 2 - 1) * this.fx.shake;
+      this.fx.sy = (Math.random() * 2 - 1) * this.fx.shake;
+      this.fx.shake *= Math.exp(-dt * 11);
+    } else {
+      this.fx.sx = this.fx.sy = this.fx.shake = 0;
+    }
+    this.fx.squash *= Math.exp(-dt * 9);
 
     // camera
     const visW = W / this.sc;
@@ -291,8 +467,7 @@ export class Scene {
       const lead = snap.d > 0 ? 0.36 : 0.64;
       const target = snap.x - visW * lead;
       this.camX += (target - this.camX) * Math.min(1, dt * 2.6);
-      // keep the sleigh clear of the HUD across the top (measured in screen pixels)
-      const topRoom = (W < 760 ? 230 : 170) / this.sc;
+      const topRoom = (W < 760 ? 220 : 170) / this.sc;
       const wantY = Math.max(0, snap.y + topRoom - (visH - 30));
       this.camY += (wantY - this.camY) * Math.min(1, dt * 3);
     } else if (!this.reduced) {
@@ -305,58 +480,35 @@ export class Scene {
     const camDX = this.camX - this.lastCamX;
     this.lastCamX = this.camX;
 
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.screen();
     ctx.fillStyle = this.skyGrad;
-    ctx.fillRect(0, 0, W, H);
+    ctx.fillRect(-20, -20, W + 40, H + 40);
 
-    // stars
     for (const s of this.stars) {
       const a = this.reduced ? 0.55 : 0.35 + 0.3 * Math.sin(t * 1.3 + s.p);
       ctx.fillStyle = `rgba(244,246,250,${a.toFixed(2)})`;
       ctx.fillRect(s.x * W, s.y * H, s.r, s.r);
     }
 
-    // moon
-    const narrow = W < 760;
-    const moonR = clamp(40 * this.sc, 26, 64);
-    const drift = this.reduced || this.view === "start" ? 0 : (this.camX * 0.03 * this.sc) % (W * 0.3);
-    const [mfx, mfy] = this.view === "start" ? (narrow ? [0.72, 0.27] : [0.8, 0.17]) : narrow ? [0.7, 0.42] : [0.7, 0.32];
-    const mx = W * mfx - drift;
-    const my = H * mfy;
-    const moonIn = this.reduced ? 1 : clamp((intro - 0.2) / 0.8, 0, 1);
-    ctx.globalAlpha = moonIn;
-    ctx.fillStyle = C.shadow;
-    ctx.beginPath();
-    ctx.arc(mx, my + 4, moonR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = C.snow;
-    ctx.beginPath();
-    ctx.arc(mx, my, moonR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "rgba(61,85,132,0.10)";
-    for (const [dx, dy, rr] of [[-0.3, -0.2, 0.22], [0.25, 0.15, 0.16], [0.05, 0.42, 0.1]]) {
-      ctx.beginPath();
-      ctx.arc(mx + dx * moonR, my + dy * moonR, rr * moonR, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
+    const moon = this.drawMoon(ctx, intro);
 
-    // the opening move: a sleigh crosses the moon
+    // the opening move: the same sleigh crosses the moon
     if (this.view === "start") {
       const cycle = this.reduced ? -1 : (intro - 1.6) % 18;
-      if (cycle >= 0 && cycle < 3.2) {
-        const u = cycle / 3.2;
-        const sx = mx - moonR * 3 + u * moonR * 6;
-        const sy = my + moonR * 0.25 - Math.sin(u * Math.PI) * moonR * 0.5;
+      if (cycle >= 0 && cycle < 3.4) {
+        const u = cycle / 3.4;
+        const sx = moon.x - moon.r * 3.4 + u * moon.r * 6.8;
+        const sy = moon.y + moon.r * 0.2 - Math.sin(u * Math.PI) * moon.r * 0.55;
         ctx.save();
         ctx.translate(sx, sy);
-        ctx.scale(moonR / 95, -moonR / 95);
-        this.drawTeam(ctx, { r: 0.2, b: 0, speed: 1, silhouette: true, phase: t * 9 });
+        const k = moon.r / 80;
+        ctx.scale(k, -k);
+        ctx.rotate(-Math.cos(u * Math.PI) * 0.18);
+        this.drawTeam(ctx, { r: 0.4, b: 0, speed: 1, phase: t * 9 });
         ctx.restore();
       }
     }
 
-    const ground = H - (30 - this.camY) * this.sc;
     const popup = (i) => {
       if (this.reduced) return 1;
       const u = clamp((intro - i * 0.28) / 0.9, 0, 1);
@@ -365,16 +517,15 @@ export class Scene {
 
     if (!this.reduced) this.drawSnow(dt, 0, camDX);
 
-    // far + mid paper layers
     for (let i = 0; i < this.layers.length; i++) {
       const L = this.layers[i];
       const p = popup(i);
       if (p <= 0) continue;
       const f = this.reduced ? 0 : L.f;
-      this.worldTransform(f, L.f * 0.5, p, ground, i === 0 ? 40 : 0);
+      this.worldTransform(f, L.f * 0.5, p, i === 0 ? 40 : 0);
       ctx.fillStyle = C.shadow;
       ctx.save();
-      ctx.translate(0, 4 / this.sc);
+      ctx.translate(2 / this.sc, -4 / this.sc);
       ctx.fill(L.path);
       ctx.restore();
       ctx.fillStyle = L.color;
@@ -387,95 +538,149 @@ export class Scene {
       }
     }
 
-    // near layer: snow ground and houses
+    const target = snap ? nextTarget(this.world, snap) : this.world.deliveries[0];
     const pNear = popup(2);
     if (pNear > 0) {
-      this.worldTransform(1, 1, pNear, ground, 0);
+      this.worldTransform(1, 1, pNear, 0);
       ctx.fillStyle = C.shadow;
       ctx.save();
-      ctx.translate(0, 4 / this.sc);
+      ctx.translate(2 / this.sc, -4 / this.sc);
       ctx.fill(this.ground);
       ctx.restore();
       ctx.fillStyle = C.snow;
       ctx.fill(this.ground);
-      const x0 = this.camX - 80;
-      const x1 = this.camX + visW + 80;
+      ctx.fillStyle = this.grain;
+      ctx.fill(this.ground);
+      const x0 = this.camX - 120;
+      const x1 = this.camX + visW + 120;
+      if (this.view === "flight") this.drawWind(ctx, t, snap, x0, x1);
       for (const hb of this.houses) {
-        if (hb.h.x1 < x0 || hb.h.x0 > x1) continue;
-        this.drawHouse(ctx, hb, t, snap);
+        if (hb.h.x1 + 60 < x0 || hb.h.x0 - 60 > x1) continue;
+        this.drawHouse(ctx, hb, t, snap, target);
+      }
+      if (pNear > 0.95) {
+        for (const hb of this.houses) {
+          if (!hb.h.delivery || hb.h.x1 < x0 || hb.h.x0 > x1) continue;
+          this.drawLandingStrip(ctx, hb.h, t, snap, target);
+        }
       }
     }
 
-    // gift tags over delivery houses sit behind the sleigh (screen space)
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (pNear > 0.9) this.drawTags(ctx, t, snap, ground);
+    this.worldTransform(1, 1, 1, 0);
+    if (snap && this.view === "flight") this.drawShadow(ctx, snap);
+    this.updateParticles(simDt, t, snap);
+    if (snap && this.view === "flight") this.drawSleigh(ctx, snap, local, simDt);
 
-    // smoke and particles, then the sleigh (world space)
-    this.worldTransform(1, 1, 1, ground, 0);
-    this.updateParticles(dt, t, snap);
-    if (snap && this.view === "flight") this.drawSleigh(ctx, snap, local, dt);
-
-    // words and the edge pointer on top (screen space)
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    this.drawWords(ctx, now, ground);
-    if (snap && this.view === "flight") this.drawPointer(ctx, snap, ground);
-
+    // screen-space overlays
+    this.screen();
+    if (snap && this.view === "flight" && !this.quiet) {
+      this.drawCrewTags(ctx, snap, local);
+      if (snap.ph === "flying") this.drawDial(ctx, snap, target);
+      if (this.hint) this.drawHint(ctx, snap, t);
+    }
+    this.drawWords(ctx, now);
+    if (snap && this.view === "flight" && !this.quiet) this.drawPointer(ctx, snap, target, t);
+    this.drawConfetti(ctx, dt);
     if (!this.reduced) this.drawSnow(dt, 1, camDX);
   }
 
+  screen() {
+    const { dpr, ctx } = this;
+    ctx.setTransform(dpr, 0, 0, dpr, this.fx.sx * dpr, this.fx.sy * dpr);
+  }
+
   /** Paper layers use a y-up world transform with optional pop-up hinge at the ground line. */
-  worldTransform(fx, fy, pop, ground, lift) {
+  worldTransform(fx, fy, pop, lift) {
     const { dpr, sc, ctx } = this;
     const s = sc * dpr;
-    // pop scales y about the ground line: the layer folds up like a pop-up book page
-    ctx.setTransform(s, 0, 0, -s * pop, -this.camX * fx * s, (this.H - (30 - this.camY * fy) * sc) * dpr);
+    ctx.setTransform(s, 0, 0, -s * pop, (-this.camX * fx * sc + this.fx.sx) * dpr, (this.H - (30 - this.camY * fy) * sc + this.fx.sy) * dpr);
     if (lift) ctx.translate(0, lift);
-    void ground;
+  }
+
+  toScreen(x, y) {
+    return [(x - this.camX) * this.sc + this.fx.sx, this.H - (y + 30 - this.camY) * this.sc + this.fx.sy];
   }
 
   windowLight(w, t, max) {
     if (t < w.on) return 0;
     const since = t - w.on;
     if (since < 0.9) {
-      // flicker on, like a lamp warming up
       const f = Math.sin(since * 40 + w.on * 13) > 0.2 ? 1 : 0.35;
       return max * (since / 0.9) * f;
     }
     return max;
   }
 
-  drawHouse(ctx, hb, t, snap) {
+  drawMoon(ctx, intro) {
+    const { W, H } = this;
+    const narrow = W < 760;
+    const r = clamp(40 * this.sc, 26, 64);
+    const drift = this.reduced || this.view === "start" ? 0 : (this.camX * 0.03 * this.sc) % (W * 0.3);
+    const [fx, fy] = this.view === "start" ? (narrow ? [0.74, 0.6] : [0.88, 0.11]) : narrow ? [0.72, 0.42] : [0.7, 0.32];
+    const x = W * fx - drift;
+    const y = H * fy;
+    const key = `${Math.round(r)}`;
+    if (this.moonKey !== key) {
+      const rand = rng(404);
+      this.moonKey = key;
+      this.moonPath = jaggedPath(circlePoints(0, 0, r, 44, rand, r * 0.018), rand, 4, 0.4);
+      this.craters = [[-0.32, -0.18, 0.24], [0.26, 0.2, 0.17], [0.04, 0.46, 0.11], [-0.05, -0.52, 0.08]].map(([dx, dy, rr]) =>
+        ({ p: jaggedPath(circlePoints(dx * r, dy * r, rr * r, 16, rand, rr * r * 0.06), rand, 3, 0.3) }));
+    }
+    const a = this.reduced ? 1 : clamp((intro - 0.2) / 0.8, 0, 1);
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.translate(x, y);
+    ctx.fillStyle = C.shadow;
+    ctx.save();
+    ctx.translate(2, 4);
+    ctx.fill(this.moonPath);
+    ctx.restore();
+    ctx.fillStyle = "#F1EEE4";
+    ctx.fill(this.moonPath);
+    // craters are smaller paper discs laid on top, each with its own shadow
+    for (const c of this.craters) {
+      ctx.fillStyle = "rgba(61,85,132,0.16)";
+      ctx.save();
+      ctx.translate(1, 1.5);
+      ctx.fill(c.p);
+      ctx.restore();
+      ctx.fillStyle = "#E4E0D3";
+      ctx.fill(c.p);
+    }
+    ctx.fillStyle = this.grain;
+    ctx.fill(this.moonPath);
+    ctx.restore();
+    return { x, y, r };
+  }
+
+  drawHouse(ctx, hb, t, snap, target) {
     const { h } = hb;
     const sc = this.sc;
-    const target = snap ? nextTarget(this.world, snap) : this.world.deliveries[0];
+    const deco = hb.deco;
     const delivered = snap ? deliveryState(this.world, snap, h.i) : null;
     // body with paper drop shadow
     ctx.fillStyle = C.shadow;
     ctx.save();
-    ctx.translate(0, 4 / sc);
+    ctx.translate(2 / sc, -4 / sc);
     ctx.fill(hb.path);
     if (hb.chimney) ctx.fill(hb.chimney);
     ctx.restore();
-    ctx.fillStyle = C.near;
+    ctx.fillStyle = deco ? deco.shop.paper : C.near;
     ctx.fill(hb.path);
-    if (hb.chimney) ctx.fill(hb.chimney);
-
-    // windows
-    for (const w of hb.windows) {
-      const a = this.windowLight(w, t, 1);
-      ctx.fillStyle = a > 0 ? `rgba(255,207,112,${a.toFixed(2)})` : C.darkWindow;
-      if (a > 0 && a < 1) {
-        ctx.fillStyle = C.darkWindow;
-        ctx.fillRect(w.x, w.y, w.w, w.h);
-        ctx.fillStyle = `rgba(255,207,112,${a.toFixed(2)})`;
-      }
-      ctx.fillRect(w.x, w.y, w.w, w.h);
+    if (hb.chimney) {
       ctx.fillStyle = C.near;
-      ctx.fillRect(w.x + w.w / 2 - 1, w.y, 2, w.h);
-      ctx.fillRect(w.x, w.y + w.h / 2 - 1, w.w, 2);
+      ctx.fill(hb.chimney);
     }
-    ctx.fillStyle = C.mid;
-    ctx.fillRect(hb.door.x, -6, hb.door.w, hb.door.h);
+    ctx.fillStyle = this.grain;
+    ctx.fill(hb.path);
+
+    for (const w of hb.windows) this.drawWindow(ctx, w, t, deco ? deco.shop.paper : C.near);
+    if (deco) this.drawShop(ctx, hb, t, h.i === target && !delivered);
+    else {
+      ctx.fillStyle = C.mid;
+      ctx.fillRect(hb.door.x, -6, hb.door.w, hb.door.h);
+    }
 
     // snow on the roof
     ctx.strokeStyle = C.snow;
@@ -506,38 +711,409 @@ export class Scene {
       }
     }
 
-    if (h.delivery && h.patch) {
-      const p = h.patch;
-      const isTarget = target === h.i;
-      // lanterns marking the landing patch
-      for (const lx of [p.x0 + 4, p.x1 - 4]) {
-        ctx.fillStyle = C.near;
-        ctx.fillRect(lx - 1.5, p.y, 3, 14);
-        const a = delivered ? 0.35 : isTarget ? 0.75 + 0.25 * Math.sin(t * 4) : 0.6;
-        ctx.fillStyle = `rgba(255,207,112,${a.toFixed(2)})`;
+    // glowing chimney until the gift is in
+    if (h.delivery && !delivered && h.chimney) {
+      const c = h.chimney;
+      const cx = (c.x0 + c.x1) / 2;
+      const pulse = 0.5 + 0.2 * Math.sin(t * 2.4 + h.i);
+      const g = ctx.createRadialGradient(cx, c.top + 6, 2, cx, c.top + 6, 60);
+      g.addColorStop(0, `rgba(255,207,112,${pulse.toFixed(2)})`);
+      g.addColorStop(1, "rgba(255,207,112,0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(cx - 60, c.top - 54, 120, 120);
+      ctx.fillStyle = C.window;
+      ctx.fillRect(c.x0 + 2, c.top + 4, c.x1 - c.x0 - 4, 3);
+    }
+  }
+
+  drawWindow(ctx, w, t, wall) {
+    const a = this.windowLight(w, t, 1);
+    const lit = a > 0 ? `rgba(255,207,112,${a.toFixed(2)})` : C.darkWindow;
+    const shape = () => {
+      ctx.beginPath();
+      if (w.style === "round") ctx.arc(w.x + w.w / 2, w.y + w.h / 2, w.w / 2, 0, Math.PI * 2);
+      else if (w.style === "arch") {
+        ctx.moveTo(w.x, w.y);
+        ctx.lineTo(w.x, w.y + w.h - w.w / 2);
+        ctx.arc(w.x + w.w / 2, w.y + w.h - w.w / 2, w.w / 2, Math.PI, 0, true);
+        ctx.lineTo(w.x + w.w, w.y);
+        ctx.closePath();
+      } else ctx.rect(w.x, w.y, w.w, w.h);
+    };
+    if (a > 0 && a < 1) {
+      ctx.fillStyle = C.darkWindow;
+      shape();
+      ctx.fill();
+    }
+    ctx.fillStyle = lit;
+    shape();
+    ctx.fill();
+    ctx.fillStyle = wall;
+    if (w.style === "round") {
+      ctx.fillRect(w.x + w.w / 2 - 1, w.y, 2, w.h);
+      ctx.fillRect(w.x, w.y + w.h / 2 - 1, w.w, 2);
+    } else if (w.style === "tall") {
+      ctx.fillRect(w.x + w.w / 2 - 1, w.y, 2, w.h);
+      ctx.fillRect(w.x, w.y + w.h * 0.33, w.w, 2);
+      ctx.fillRect(w.x, w.y + w.h * 0.66, w.w, 2);
+    } else if (w.style === "shutter") {
+      ctx.fillRect(w.x + w.w / 2 - 1, w.y, 2, w.h);
+      ctx.fillStyle = C.mid;
+      ctx.fillRect(w.x - 6, w.y - 1, 5, w.h + 2);
+      ctx.fillRect(w.x + w.w + 1, w.y - 1, 5, w.h + 2);
+    } else {
+      ctx.fillRect(w.x + w.w / 2 - 1, w.y, 2, w.h);
+      if (w.style === "grid") ctx.fillRect(w.x, w.y + w.h / 2 - 1, w.w, 2);
+    }
+    // sill
+    ctx.fillStyle = C.snow;
+    ctx.fillRect(w.x - 2, w.y - 3, w.w + 4, 2.5);
+  }
+
+  drawShop(ctx, hb, t, isTarget) {
+    const { h, deco } = hb;
+    const { shop, props } = deco;
+    const w = h.x1 - h.x0;
+    const cx = h.x0 + w / 2;
+    const lit = isTarget ? 1 : 0.85;
+    // shop windows either side of the door
+    const sw = Math.max(40, w / 2 - 34);
+    const wins = [[h.x0 + 12, sw], [h.x1 - 12 - sw, sw]];
+    for (const [wx, ww] of wins) {
+      ctx.fillStyle = `rgba(255,207,112,${lit})`;
+      ctx.fillRect(wx, 8, ww, 40);
+      this.drawDisplay(ctx, shop.display, wx, 8, ww, props);
+      ctx.fillStyle = shop.paper;
+      ctx.fillRect(wx + ww / 2 - 1, 8, 2, 40);
+      ctx.fillStyle = C.snow;
+      ctx.fillRect(wx - 3, 5, ww + 6, 3);
+    }
+    // door with a little lit fanlight
+    ctx.fillStyle = C.mid;
+    ctx.fillRect(cx - 12, -6, 24, 46);
+    ctx.fillStyle = C.window;
+    ctx.beginPath();
+    ctx.arc(cx, 40, 9, 0, Math.PI);
+    ctx.fill();
+    ctx.fillStyle = C.brass;
+    ctx.fillRect(cx + 6, 18, 3, 3);
+
+    // awning: scalloped stripes that overhang both walls
+    if (shop.awning) {
+      const ax0 = h.x0 - 9;
+      const ax1 = h.x1 + 9;
+      const top = 70;
+      const bot = 56;
+      const n = Math.max(8, Math.round((ax1 - ax0) / 16));
+      const sw2 = (ax1 - ax0) / n;
+      ctx.fillStyle = C.shadow;
+      ctx.fillRect(ax0 + 2, bot - 6, ax1 - ax0, top - bot);
+      for (let i = 0; i < n; i++) {
+        ctx.fillStyle = shop.awning[i % 2];
+        const x = ax0 + i * sw2;
         ctx.beginPath();
-        ctx.arc(lx, p.y + 17, 4, 0, Math.PI * 2);
+        ctx.moveTo(x, top);
+        ctx.lineTo(x + sw2, top);
+        ctx.lineTo(x + sw2, bot);
+        ctx.arc(x + sw2 / 2, bot, sw2 / 2, 0, Math.PI, true);
+        ctx.closePath();
         ctx.fill();
       }
-      // glowing chimney until the gift is in
-      if (!delivered && h.chimney) {
-        const c = h.chimney;
-        const cx = (c.x0 + c.x1) / 2;
-        const pulse = 0.55 + 0.2 * Math.sin(t * 2.4 + h.i);
-        const g = ctx.createRadialGradient(cx, c.top + 6, 2, cx, c.top + 6, 60);
-        g.addColorStop(0, `rgba(255,207,112,${pulse.toFixed(2)})`);
+    } else {
+      // a fascia board instead
+      ctx.fillStyle = C.shadow;
+      ctx.fillRect(h.x0 + 8, 52, w - 12, 20);
+      ctx.fillStyle = "#14203A";
+      ctx.fillRect(h.x0 + 6, 56, w - 12, 20);
+      this.signText(ctx, shop.sign.toUpperCase(), cx, 61, 12, C.window);
+    }
+
+    // hanging sign on a bracket, sticking out past the wall
+    if (shop.hang) {
+      const bx = h.x1;
+      const by = 112;
+      ctx.strokeStyle = C.near;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.lineTo(bx + 42, by);
+      ctx.moveTo(bx, by - 14);
+      ctx.lineTo(bx + 16, by);
+      ctx.stroke();
+      const swing = this.reduced ? 0 : Math.sin(t * 1.4 + h.i) * 0.05;
+      ctx.save();
+      ctx.translate(bx + 30, by);
+      ctx.rotate(swing);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(-10, 0);
+      ctx.lineTo(-10, -6);
+      ctx.moveTo(10, 0);
+      ctx.lineTo(10, -6);
+      ctx.stroke();
+      ctx.fillStyle = C.shadow;
+      ctx.fillRect(-19, -33, 40, 28);
+      ctx.fillStyle = C.wood;
+      ctx.fillRect(-21, -30, 40, 26);
+      ctx.fillStyle = C.brass;
+      ctx.fillRect(-21, -30, 40, 2);
+      this.signText(ctx, shop.sign, -1, -22, shop.sign.length > 5 ? 8.5 : 10, "#F3E1BF");
+      ctx.restore();
+    }
+    if (shop.clock || shop.bigClock) {
+      const r = shop.bigClock ? 22 : 13;
+      const y = Math.min(h.wall - r - 14, shop.bigClock ? 120 : 132);
+      ctx.fillStyle = C.shadow;
+      ctx.beginPath();
+      ctx.arc(cx + 2, y - 3, r + 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = C.brass;
+      ctx.beginPath();
+      ctx.arc(cx, y, r + 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#F3E9D2";
+      ctx.beginPath();
+      ctx.arc(cx, y, r, 0, Math.PI * 2);
+      ctx.fill();
+      // it is always five to midnight on Christmas Eve
+      ctx.strokeStyle = C.near;
+      ctx.lineCap = "round";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx, y);
+      ctx.lineTo(cx, y + r * 0.7);
+      ctx.moveTo(cx, y);
+      const a = Math.PI / 2 + (Math.PI * 2 * 55) / 60;
+      ctx.lineTo(cx + Math.cos(a) * r * 0.85, y + Math.sin(a) * r * 0.85);
+      ctx.stroke();
+    }
+    if (shop.postbox) {
+      const px = h.x0 - 16;
+      ctx.fillStyle = C.shadow;
+      ctx.fillRect(px + 2, -4, 14, 36);
+      ctx.fillStyle = C.sleigh;
+      ctx.fillRect(px, -2, 14, 34);
+      ctx.beginPath();
+      ctx.arc(px + 7, 32, 7, 0, Math.PI);
+      ctx.fill();
+      ctx.fillStyle = "#14203A";
+      ctx.fillRect(px + 3, 22, 8, 2);
+      ctx.fillStyle = C.snow;
+      ctx.beginPath();
+      ctx.ellipse(px + 7, 39, 8, 3, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (shop.bay) {
+      const bw = 46;
+      const y0 = 96;
+      ctx.fillStyle = C.shadow;
+      ctx.beginPath();
+      ctx.moveTo(cx - bw / 2 + 2, y0 - 4);
+      ctx.lineTo(cx - bw / 2 - 6 + 2, y0 + 8 - 4);
+      ctx.lineTo(cx - bw / 2 - 6 + 2, y0 + 40 - 4);
+      ctx.lineTo(cx + bw / 2 + 6 + 2, y0 + 40 - 4);
+      ctx.lineTo(cx + bw / 2 + 6 + 2, y0 + 8 - 4);
+      ctx.lineTo(cx + bw / 2 + 2, y0 - 4);
+      ctx.fill();
+      ctx.fillStyle = C.wood;
+      ctx.beginPath();
+      ctx.moveTo(cx - bw / 2, y0);
+      ctx.lineTo(cx - bw / 2 - 6, y0 + 8);
+      ctx.lineTo(cx - bw / 2 - 6, y0 + 40);
+      ctx.lineTo(cx + bw / 2 + 6, y0 + 40);
+      ctx.lineTo(cx + bw / 2 + 6, y0 + 8);
+      ctx.lineTo(cx + bw / 2, y0);
+      ctx.fill();
+      ctx.fillStyle = C.window;
+      ctx.fillRect(cx - bw / 2, y0 + 8, bw, 26);
+      this.drawDisplay(ctx, "books", cx - bw / 2, y0 + 8, bw, props);
+      ctx.fillStyle = C.wood;
+      ctx.fillRect(cx - 1, y0 + 8, 2, 26);
+    }
+  }
+
+  drawDisplay(ctx, kind, x, y, w, props) {
+    // tiny window displays: silhouettes against the lamplight
+    ctx.fillStyle = "rgba(28,42,71,0.55)";
+    const n = Math.max(2, Math.floor(w / 16));
+    for (let i = 0; i < n; i++) {
+      const px = x + 6 + (i * (w - 12)) / n + 3;
+      const p = props[i % props.length];
+      ctx.beginPath();
+      if (kind === "loaves") ctx.ellipse(px + 3, y + 7, 6, 4 + p * 2, 0, 0, Math.PI * 2);
+      else if (kind === "toys") {
+        if (p < 0.5) ctx.arc(px + 3, y + 7, 5, 0, Math.PI * 2);
+        else ctx.rect(px - 1, y + 2, 9, 9 + p * 6);
+      } else if (kind === "jars") {
+        ctx.rect(px - 1, y + 2, 8, 12 + p * 4);
+        ctx.rect(px, y + 14 + p * 4, 6, 3);
+      } else if (kind === "books") ctx.rect(px - 1, y + 2, 4 + p * 3, 10 + p * 10);
+      else if (kind === "clocks") ctx.arc(px + 3, y + 10 + p * 6, 4 + p * 2, 0, Math.PI * 2);
+      else ctx.rect(px - 2, y + 2, 10, 7 + p * 8);
+      ctx.fill();
+    }
+  }
+
+  signText(ctx, text, x, y, size, color) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1, -1);
+    ctx.font = `800 ${size}px ${DISPLAY}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = color;
+    ctx.fillText(text, 0, 0);
+    ctx.restore();
+  }
+
+  /** Lantern lights along the landing roof, red ones by the chimney, and a bobbing arrow. */
+  drawLandingStrip(ctx, h, t, snap, target) {
+    const p = h.patch;
+    if (!p) return;
+    const state = snap ? deliveryState(this.world, snap, h.i) : null;
+    const isTarget = h.i === target && !state;
+    const zone = p.zone ?? p.x1 - 50;
+    // string of lights
+    const y = p.y + 9;
+    ctx.strokeStyle = "rgba(28,42,71,0.9)";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    const n = Math.max(6, Math.round((p.x1 - p.x0) / 22));
+    for (let i = 0; i <= n; i++) {
+      const x = p.x0 + ((p.x1 - p.x0) * i) / n;
+      const sag = Math.sin((i / n) * Math.PI * 4) * 1.5;
+      if (i) ctx.lineTo(x, y - 3 + sag);
+      else ctx.moveTo(x, y);
+    }
+    ctx.stroke();
+    for (let i = 0; i <= n; i++) {
+      const x = p.x0 + ((p.x1 - p.x0) * i) / n;
+      const inZone = x >= zone - 2;
+      let a = state ? 0.3 : isTarget ? 0.75 + 0.25 * Math.sin(t * 5 - i * 0.6) : 0.5;
+      if (this.reduced && isTarget) a = 0.95;
+      const col = inZone ? `rgba(240,90,70,${a.toFixed(2)})` : `rgba(255,207,112,${a.toFixed(2)})`;
+      if (isTarget) {
+        const g = ctx.createRadialGradient(x, y - 4, 0, x, y - 4, 13);
+        g.addColorStop(0, inZone ? "rgba(240,90,70,0.45)" : "rgba(255,207,112,0.45)");
         g.addColorStop(1, "rgba(255,207,112,0)");
         ctx.fillStyle = g;
-        ctx.fillRect(cx - 60, c.top - 54, 120, 120);
-        ctx.fillStyle = C.window;
-        ctx.fillRect(c.x0 + 2, c.top + 4, c.x1 - c.x0 - 4, 3);
+        ctx.fillRect(x - 13, y - 17, 26, 26);
+      }
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.ellipse(x, y - 5, 2.6, 3.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (!isTarget) return;
+    // the bonus zone gets a small paper label
+    const zx = (zone + p.x1) / 2;
+    this.signLabel(ctx, "+150", zx, p.y + 34);
+    // bobbing arrow above the middle of the strip
+    const bob = this.reduced ? 0 : Math.sin(t * 3.2) * 8;
+    const ax = (p.x0 + zone) / 2;
+    const ay = p.y + 92 + bob;
+    const arrow = new Path2D();
+    arrow.moveTo(ax - 9, ay + 28);
+    arrow.lineTo(ax + 9, ay + 28);
+    arrow.lineTo(ax + 9, ay + 10);
+    arrow.lineTo(ax + 20, ay + 10);
+    arrow.lineTo(ax, ay - 10);
+    arrow.lineTo(ax - 20, ay + 10);
+    arrow.lineTo(ax - 9, ay + 10);
+    arrow.closePath();
+    ctx.fillStyle = C.shadow;
+    ctx.save();
+    ctx.translate(2, -3);
+    ctx.fill(arrow);
+    ctx.restore();
+    ctx.fillStyle = C.window;
+    ctx.fill(arrow);
+    ctx.fillStyle = this.grain;
+    ctx.fill(arrow);
+  }
+
+  signLabel(ctx, text, x, y) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(1, -1);
+    ctx.font = `800 11px ${DISPLAY}`;
+    const w = ctx.measureText(text).width + 10;
+    ctx.fillStyle = C.shadow;
+    ctx.fillRect(-w / 2 + 1.5, -8 + 2.5, w, 15);
+    ctx.fillStyle = "#F0E6D2";
+    ctx.fillRect(-w / 2, -8, w, 15);
+    ctx.fillStyle = "#B3122E";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, 0, 0);
+    ctx.restore();
+  }
+
+  /** Updraft columns over later chimneys, and the tailwind band. */
+  drawWind(ctx, t, snap, x0, x1) {
+    const w = this.world;
+    if (this.reduced) return;
+    for (const u of w.updrafts ?? []) {
+      if (u.x1 < x0 || u.x0 > x1) continue;
+      if (snap && deliveryState(w, snap, u.house)) continue;
+      const h = w.houses[u.house];
+      const base = h.chimney ? h.chimney.top : h.wall;
+      ctx.strokeStyle = "rgba(244,246,250,0.22)";
+      ctx.lineWidth = 2;
+      ctx.lineCap = "round";
+      for (let k = 0; k < 5; k++) {
+        const x = u.x0 + ((u.x1 - u.x0) * (k + 0.5)) / 5;
+        const span = u.top - base;
+        const off = ((t * 70 + k * 41) % span);
+        ctx.beginPath();
+        for (let s = 0; s < 4; s++) {
+          const yy = base + ((off + s * 14) % span);
+          const xx = x + Math.sin(yy * 0.05 + k) * 4;
+          if (s) ctx.lineTo(xx, yy);
+          else ctx.moveTo(xx, yy);
+        }
+        ctx.stroke();
+      }
+    }
+    for (const g of w.gusts ?? []) {
+      if (g.x1 < x0 || g.x0 > x1) continue;
+      ctx.strokeStyle = "rgba(244,246,250,0.2)";
+      ctx.lineWidth = 1.6;
+      for (let k = 0; k < 9; k++) {
+        const y = g.y0 + ((g.y1 - g.y0) * (k + 0.5)) / 9;
+        const len = 40 + (k % 3) * 16;
+        const x = g.x0 + ((t * (110 + k * 7) + k * 97) % (g.x1 - g.x0 + len)) - len;
+        ctx.beginPath();
+        ctx.moveTo(Math.max(g.x0, x), y);
+        ctx.quadraticCurveTo(x + len * 0.5, y + 3, Math.min(g.x1, x + len), y);
+        ctx.stroke();
       }
     }
   }
 
+  surfaceAt(x) {
+    let y = 6;
+    for (const h of this.world.houses) {
+      if (x < h.x0 || x > h.x1) continue;
+      y = Math.max(y, roofAt(h.roof, x));
+      if (h.chimney && x >= h.chimney.x0 && x <= h.chimney.x1) y = Math.max(y, h.chimney.top);
+    }
+    return y;
+  }
+
+  drawShadow(ctx, s) {
+    const surf = this.surfaceAt(s.x);
+    const alt = Math.max(0, s.y - surf);
+    const a = clamp(0.5 - alt / 700, 0.1, 0.5);
+    const rx = 30 + Math.min(alt, 500) * 0.05;
+    ctx.fillStyle = `rgba(6,12,28,${a.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.ellipse(s.x + s.d * 22, surf + 2, rx + 22, 4 + Math.min(alt, 400) * 0.006, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   updateParticles(dt, t, snap) {
     const ctx = this.ctx;
-    // chimney smoke from glowing chimneys
     this.smokeClock += dt;
     if (this.smokeClock > 0.22 && !this.reduced) {
       this.smokeClock = 0;
@@ -546,13 +1122,17 @@ export class Scene {
         if (!h.chimney) continue;
         if (snap && deliveryState(this.world, snap, i)) continue;
         const c = h.chimney;
-        this.particles.push({ kind: "smoke", x: (c.x0 + c.x1) / 2, y: c.top + 8, vx: 6 + Math.random() * 6, vy: 22 + Math.random() * 10, life: 3.2, age: 0, r: 4 });
+        const up = (this.world.updrafts ?? []).find((u) => u.house === i);
+        this.particles.push({ kind: "smoke", x: (c.x0 + c.x1) / 2, y: c.top + 8, vx: 6 + Math.random() * 6, vy: (up ? 46 : 22) + Math.random() * 10, life: up ? 3.6 : 3.2, age: 0, r: 4 });
       }
     }
     const keep = [];
     for (const p of this.particles) {
       p.age += dt;
-      if (p.age >= p.life) continue;
+      if (p.age >= p.life) {
+        if (p.kind === "gift") this.puff(p.x1, p.y1, this.reduced ? 3 : 10, 0.5);
+        continue;
+      }
       keep.push(p);
       const u = p.age / p.life;
       if (p.kind === "smoke") {
@@ -564,22 +1144,38 @@ export class Scene {
         ctx.fill();
       } else if (p.kind === "puff") {
         p.vy -= 260 * dt;
+        p.vx *= 1 - dt * 1.5;
         p.x += p.vx * dt;
         p.y += p.vy * dt;
         ctx.fillStyle = `rgba(244,246,250,${(1 - u).toFixed(3)})`;
         ctx.beginPath();
-        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, p.r * (1 + u * 0.6), 0, Math.PI * 2);
         ctx.fill();
       } else if (p.kind === "spark") {
         p.vy -= 320 * dt;
         p.x += p.vx * dt;
         p.y += p.vy * dt;
-        ctx.strokeStyle = `rgba(255,207,112,${(1 - u).toFixed(3)})`;
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = p.snow ? `rgba(244,246,250,${(1 - u).toFixed(3)})` : `rgba(255,${Math.round(180 + 40 * (1 - u))},90,${(1 - u).toFixed(3)})`;
+        ctx.lineWidth = p.snow ? 2.6 : 2;
         ctx.beginPath();
         ctx.moveTo(p.x, p.y);
         ctx.lineTo(p.x - p.vx * 0.03, p.y - p.vy * 0.03);
         ctx.stroke();
+      } else if (p.kind === "gift") {
+        const e = u;
+        p.x = lerp(p.x0, p.x1, e);
+        p.y = lerp(p.y0, p.y1, e) + Math.sin(e * Math.PI) * 70;
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(e * 5);
+        ctx.fillStyle = C.shadow;
+        ctx.fillRect(-5, -7, 12, 12);
+        ctx.fillStyle = C.sleigh;
+        ctx.fillRect(-6, -6, 12, 12);
+        ctx.fillStyle = C.window;
+        ctx.fillRect(-1, -6, 2, 12);
+        ctx.fillRect(-6, -1, 12, 2);
+        ctx.restore();
       }
     }
     this.particles = keep.length > 500 ? keep.slice(-500) : keep;
@@ -591,11 +1187,12 @@ export class Scene {
     if (flying || s.ph === "countdown") this.gallop += dt * (5 + speed * 9);
     const r = local.r ?? s.r;
     const b = local.b ?? s.b;
-    // sparks from the runners when the brake is on
-    if (flying && b > 0.2 && !this.reduced) {
-      const n = Math.random() < b ? 2 : 1;
+    // sparks and snow spray from the runners while the brake is on
+    if (flying && b > 0.15 && dt > 0) {
+      const n = this.reduced ? (Math.random() < 0.3 ? 1 : 0) : Math.random() < b ? 3 : 2;
       for (let i = 0; i < n; i++) {
-        this.particles.push({ kind: "spark", x: s.x - s.d * 30, y: s.y + 1, vx: -s.d * (60 + Math.random() * 120) + s.vx * 0.4, vy: 20 + Math.random() * 70, life: 0.3 + Math.random() * 0.3, age: 0 });
+        const snow = Math.random() < 0.4;
+        this.particles.push({ kind: "spark", snow, x: s.x - s.d * (24 + Math.random() * 10), y: s.y + 1, vx: -s.d * (60 + Math.random() * 140) + s.vx * 0.3, vy: 20 + Math.random() * 80, life: 0.25 + Math.random() * 0.35, age: 0 });
       }
     }
     const pitch = flying ? clamp(Math.atan2(s.vy, Math.max(80, Math.abs(s.vx))) * 0.6, -0.3, 0.3) : 0;
@@ -603,18 +1200,27 @@ export class Scene {
     ctx.translate(s.x, s.y);
     ctx.scale(s.d, 1);
     ctx.rotate(pitch * s.d);
+    const q = this.fx.squash;
+    if (q > 0.01) ctx.scale(1 + 0.16 * q, 1 - 0.22 * q);
+    // brake glow under the runners
+    if (b > 0.1) {
+      const g = ctx.createRadialGradient(-6, 0, 2, -6, 0, 46);
+      g.addColorStop(0, `rgba(255,190,90,${(0.55 * b).toFixed(2)})`);
+      g.addColorStop(1, "rgba(255,190,90,0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(-52, -46, 92, 92);
+    }
     this.drawTeam(ctx, { r, b, speed: flying ? speed : 0, phase: this.gallop, standing: s.ph === "unloading" || s.ph === "ended" });
     ctx.restore();
   }
 
   /** Sleigh at origin facing +x, y up; reindeer ahead. */
-  drawTeam(ctx, { r = 0, b = 0, speed = 1, phase = 0, silhouette = false, standing = false }) {
-    const ink = silhouette ? C.near : C.near;
-    const edge = silhouette ? null : C.snow;
+  drawTeam(ctx, { r = 0, b = 0, speed = 1, phase = 0, standing = false }) {
+    const ink = C.near;
+    const edge = C.snow;
     const deer = [62, 104];
     const lift = r * 3;
 
-    // traces from sleigh to the reindeer
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     const traces = () => {
@@ -625,50 +1231,43 @@ export class Scene {
       ctx.lineTo(deer[1] - 14, 24 + lift * 0.6);
       ctx.stroke();
     };
-    if (edge) {
-      ctx.strokeStyle = edge;
-      ctx.lineWidth = 4;
-      traces();
-    }
+    ctx.strokeStyle = edge;
+    ctx.lineWidth = 4;
+    traces();
     ctx.strokeStyle = ink;
     ctx.lineWidth = 1.6;
     traces();
 
-    // reindeer
     deer.forEach((dx, i) => this.drawDeer(ctx, dx, 4 + lift * (0.4 + i * 0.3), standing ? 0 : phase + i * 1.7, speed, ink, edge, r));
 
-    // reins from the driver's hands to the lead reindeer's head: they tighten when pulled
+    // reins from the driver's hands to the lead reindeer: taut and lit when climbing
     const hx = 8;
-    const hy = 34;
+    const hy = 34 - Math.max(0, r) * 3;
     const tx = deer[1] + 20;
     const ty = 44 + lift;
-    const sag = 14 * (1 - Math.min(1, Math.abs(r))) + 1.5;
+    const sag = r > 0.3 ? 0.5 : 14 * (1 - Math.min(1, Math.abs(r))) + 1.5;
     const reins = () => {
       ctx.beginPath();
       ctx.moveTo(hx, hy);
       ctx.quadraticCurveTo((hx + tx) / 2, (hy + ty) / 2 - sag, tx, ty);
       ctx.stroke();
     };
-    if (edge) {
-      ctx.strokeStyle = edge;
-      ctx.lineWidth = 3;
-      reins();
-    }
-    ctx.strokeStyle = silhouette ? ink : r !== 0 ? C.window : "#E9D7B0";
-    ctx.lineWidth = Math.abs(r) > 0.3 ? 1.8 : 1.3;
+    ctx.strokeStyle = edge;
+    ctx.lineWidth = r > 0.3 ? 4 : 3;
+    reins();
+    ctx.strokeStyle = r > 0.3 ? C.window : r < -0.3 ? "#C9B48E" : "#E9D7B0";
+    ctx.lineWidth = r > 0.3 ? 2.4 : 1.3;
     reins();
 
     // sack of gifts
     const sack = new Path2D();
     sack.ellipse(-18, 34, 13, 13, 0, 0, Math.PI * 2);
-    // runner
     const runner = new Path2D();
     runner.moveTo(-36, 6);
     runner.quadraticCurveTo(-36, 0, -28, 0);
     runner.lineTo(26, 0);
     runner.quadraticCurveTo(38, 0, 37, 11);
     runner.quadraticCurveTo(36, 16, 31, 14);
-    // body
     const body = new Path2D();
     body.moveTo(-30, 7);
     body.lineTo(-31, 30);
@@ -678,7 +1277,6 @@ export class Scene {
     body.quadraticCurveTo(28, 23, 31, 13);
     body.lineTo(26, 7);
     body.closePath();
-    // driver
     const coat = new Path2D();
     coat.ellipse(1, 31, 9, 10, 0, 0, Math.PI * 2);
     const hat = new Path2D();
@@ -686,52 +1284,62 @@ export class Scene {
     hat.quadraticCurveTo(0, 60, 8, 54);
     hat.lineTo(6, 46);
     hat.closePath();
+    // the sleigh's own brake lever at the back: it swings when the brake is held
+    const la = -0.25 - b * 0.75;
+    const lx = -30;
+    const ly = 14;
+    const lever = () => {
+      ctx.beginPath();
+      ctx.moveTo(lx, ly);
+      ctx.lineTo(lx + Math.sin(la) * 26, ly + Math.cos(la) * 26);
+      ctx.stroke();
+    };
 
-    if (edge) {
-      ctx.strokeStyle = edge;
-      ctx.lineWidth = 4;
-      ctx.stroke(sack);
-      ctx.stroke(body);
-      ctx.stroke(coat);
-      ctx.stroke(hat);
-      ctx.lineWidth = 6;
-      ctx.stroke(runner);
-    }
-    ctx.fillStyle = silhouette ? ink : C.mid;
+    ctx.strokeStyle = edge;
+    ctx.lineWidth = 4;
+    ctx.stroke(sack);
+    ctx.stroke(body);
+    ctx.stroke(coat);
+    ctx.stroke(hat);
+    ctx.lineWidth = 5.5;
+    lever();
+    ctx.lineWidth = 6;
+    ctx.stroke(runner);
+    ctx.strokeStyle = b > 0.2 ? C.window : C.wood;
+    ctx.lineWidth = 2.6;
+    lever();
+    ctx.fillStyle = b > 0.2 ? C.window : C.brass;
+    ctx.beginPath();
+    ctx.arc(lx + Math.sin(la) * 26, ly + Math.cos(la) * 26, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = C.mid;
     ctx.fill(sack);
-    if (!silhouette) {
-      ctx.fillStyle = C.window;
-      ctx.fillRect(-26, 40, 8, 8);
-      ctx.fillStyle = C.snow;
-      ctx.fillRect(-16, 42, 7, 9);
-    }
-    ctx.fillStyle = silhouette ? ink : C.sleigh;
+    ctx.fillStyle = C.window;
+    ctx.fillRect(-26, 40, 8, 8);
+    ctx.fillStyle = C.snow;
+    ctx.fillRect(-16, 42, 7, 9);
+    ctx.fillStyle = C.sleigh;
     ctx.fill(coat);
     ctx.fill(hat);
-    if (!silhouette) {
-      // beard, face and hat trim
-      ctx.fillStyle = C.snow;
-      ctx.beginPath();
-      ctx.ellipse(3, 40, 6, 6, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillRect(-6, 44.5, 13, 3);
-      ctx.beginPath();
-      ctx.arc(8.5, 54, 2.6, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = "#E9B9A4";
-      ctx.fillRect(1, 42, 6, 3);
-    }
-    ctx.fillStyle = silhouette ? ink : C.sleigh;
+    ctx.fillStyle = C.snow;
+    ctx.beginPath();
+    ctx.ellipse(3, 40, 6, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillRect(-6, 44.5, 13, 3);
+    ctx.beginPath();
+    ctx.arc(8.5, 54, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#E9B9A4";
+    ctx.fillRect(1, 42, 6, 3);
+    ctx.fillStyle = C.sleigh;
     ctx.fill(body);
-    if (!silhouette) {
-      ctx.strokeStyle = C.window;
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.moveTo(-26, 12);
-      ctx.lineTo(22, 12);
-      ctx.stroke();
-    }
-    ctx.strokeStyle = silhouette ? ink : C.window;
+    ctx.strokeStyle = C.window;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(-26, 12);
+    ctx.lineTo(22, 12);
+    ctx.stroke();
+    ctx.strokeStyle = b > 0.2 ? "#FFE3A6" : C.window;
     ctx.lineWidth = 2.6;
     ctx.stroke(runner);
     ctx.beginPath();
@@ -740,7 +1348,6 @@ export class Scene {
     ctx.moveTo(16, 0);
     ctx.lineTo(16, 7);
     ctx.stroke();
-    void b;
   }
 
   drawDeer(ctx, x, y, phase, speed, ink, edge, r) {
@@ -751,7 +1358,6 @@ export class Scene {
     const headUp = r * 0.15;
     const shape = new Path2D();
     shape.ellipse(x, y + 20, 15, 7.5, -0.05, 0, Math.PI * 2);
-    // neck and head
     shape.moveTo(x + 9, y + 23);
     shape.lineTo(x + 15, y + 36 + headUp * 10);
     shape.lineTo(x + 22, y + 39 + headUp * 10);
@@ -759,7 +1365,6 @@ export class Scene {
     shape.lineTo(x + 19, y + 31 + headUp * 10);
     shape.lineTo(x + 14, y + 19);
     shape.closePath();
-    // tail
     shape.moveTo(x - 14, y + 23);
     shape.lineTo(x - 19, y + 27);
     shape.lineTo(x - 15, y + 20);
@@ -782,15 +1387,13 @@ export class Scene {
     antlers.lineTo(ax - 2, ay + 17);
     antlers.moveTo(ax - 2, ay + 5);
     antlers.lineTo(ax - 8, ay + 7);
-    if (edge) {
-      ctx.strokeStyle = edge;
-      ctx.lineWidth = 3.5;
-      ctx.stroke(shape);
-      ctx.lineWidth = 5.5;
-      ctx.stroke(legPath);
-      ctx.lineWidth = 4.5;
-      ctx.stroke(antlers);
-    }
+    ctx.strokeStyle = edge;
+    ctx.lineWidth = 3.5;
+    ctx.stroke(shape);
+    ctx.lineWidth = 5.5;
+    ctx.stroke(legPath);
+    ctx.lineWidth = 4.5;
+    ctx.stroke(antlers);
     ctx.fillStyle = ink;
     ctx.fill(shape);
     ctx.strokeStyle = ink;
@@ -798,165 +1401,247 @@ export class Scene {
     ctx.stroke(legPath);
     ctx.lineWidth = 1.8;
     ctx.stroke(antlers);
-    if (edge) {
-      ctx.fillStyle = edge;
-      ctx.beginPath();
-      ctx.arc(x + 21, y + 36 + headUp * 10, 0.9, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    ctx.fillStyle = edge;
+    ctx.beginPath();
+    ctx.arc(x + 21, y + 36 + headUp * 10, 0.9, 0, Math.PI * 2);
+    ctx.fill();
   }
 
-  toScreen(x, y, ground) {
-    return [(x - this.camX) * this.sc, this.H - (y + 30 - this.camY) * this.sc];
-  }
-
-  drawTags(ctx, t, snap, ground) {
-    const target = snap ? nextTarget(this.world, snap) : this.world.deliveries[0];
-    const k = clamp(this.sc, 0.7, 1.15);
-    for (const i of this.world.deliveries) {
-      const h = this.world.houses[i];
-      const p = h.patch;
-      const state = snap ? deliveryState(this.world, snap, i) : null;
-      const bob = this.reduced ? 0 : Math.sin(t * 1.6 + i) * 4;
-      const [sx, sy0] = this.toScreen((p.x0 + p.x1) / 2, p.y + 120, ground);
-      const sy = sy0 + bob;
-      if (sx < -150 || sx > this.W + 150) continue;
-      const [, roofY] = this.toScreen(0, p.y + 22, ground);
-      const isTarget = i === target;
-      const label = h.name.split(" ").slice(0, 2).join(" ");
-      const sub = state === "clean" ? "Delivered, clean" : state === "bumpy" ? "Delivered, bumpy" : state === "missed" ? "Missed" : isTarget ? "Next stop" : "Waiting";
-      ctx.font = `700 ${Math.round(15 * k)}px ${BODY}`;
-      const labelW = ctx.measureText(label).width;
-      ctx.font = `400 ${Math.round(12 * k)}px ${BODY}`;
-      const w = Math.max(labelW, ctx.measureText(sub).width) + 34 * k;
-      const hgt = 40 * k;
-      // string down to the roof
-      ctx.strokeStyle = "rgba(244,246,250,0.7)";
+  /** Two tiny paper tags on strings: who is on the reins, who is on the brake. */
+  drawCrewTags(ctx, s, local) {
+    const [sx, sy] = this.toScreen(s.x, s.y);
+    const k = clamp(this.sc, 0.75, 1.1);
+    const b = local.b ?? s.b;
+    const r = local.r ?? s.r;
+    const tags = [
+      { name: this.crew.reins, off: 4, up: 76, dx: 10, on: Math.abs(r) > 0.3, seat: "reins" },
+      { name: this.crew.brake ?? "Autopilot", off: -36, up: 22, dx: -40, on: b > 0.2, seat: "brake" },
+    ];
+    ctx.font = `700 ${Math.round(11 * k)}px ${BODY}`;
+    ctx.textBaseline = "middle";
+    for (const tg of tags) {
+      if (!tg.name) continue;
+      const label = tg.name.length > 11 ? `${tg.name.slice(0, 10)}.` : tg.name;
+      const ax = sx + tg.off * s.d * this.sc;
+      const ay = sy - (tg.seat === "brake" ? 30 : 46) * this.sc;
+      const tx = sx + (tg.off + tg.dx) * s.d * this.sc;
+      const ty = sy - tg.up * this.sc;
+      const w = ctx.measureText(label).width + 12 * k;
+      const hgt = 17 * k;
+      ctx.strokeStyle = "rgba(244,246,250,0.6)";
       ctx.lineWidth = 1;
-      ctx.setLineDash([3, 3]);
       ctx.beginPath();
-      ctx.moveTo(sx, sy + hgt / 2);
-      ctx.lineTo(sx, roofY);
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(tx, ty + hgt / 2);
       ctx.stroke();
-      ctx.setLineDash([]);
-      const x0 = sx - w / 2;
-      const y0 = sy - hgt / 2;
-      const tag = new Path2D();
-      tag.moveTo(x0 + 12 * k, y0);
-      tag.lineTo(x0 + w, y0);
-      tag.lineTo(x0 + w, y0 + hgt);
-      tag.lineTo(x0 + 12 * k, y0 + hgt);
-      tag.lineTo(x0, y0 + hgt / 2);
-      tag.closePath();
-      ctx.save();
-      ctx.translate(sx, sy);
-      ctx.rotate((i - 1) * 0.04);
-      ctx.translate(-sx, -sy);
       ctx.fillStyle = C.shadow;
-      ctx.save();
-      ctx.translate(0, 4);
-      ctx.fill(tag);
-      ctx.restore();
-      ctx.fillStyle = isTarget && !state ? C.window : C.snow;
-      ctx.globalAlpha = state ? 0.6 : 1;
-      ctx.fill(tag);
-      ctx.fillStyle = C.mid;
-      ctx.beginPath();
-      ctx.arc(x0 + 12 * k, y0 + hgt / 2, 3 * k, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillRect(tx - w / 2 + 1.5, ty - hgt / 2 + 2.5, w, hgt);
+      ctx.fillStyle = tg.on ? C.window : tg.name === "Autopilot" ? "#B9C0D3" : "#EFE6D4";
+      ctx.fillRect(tx - w / 2, ty - hgt / 2, w, hgt);
       ctx.fillStyle = C.near;
-      ctx.textBaseline = "alphabetic";
-      ctx.font = `700 ${Math.round(15 * k)}px ${BODY}`;
-      ctx.fillText(label, x0 + 22 * k, y0 + 17 * k);
-      ctx.font = `400 ${Math.round(12 * k)}px ${BODY}`;
-      ctx.fillText(sub, x0 + 22 * k, y0 + 32 * k);
-      ctx.globalAlpha = 1;
-      ctx.restore();
+      ctx.textAlign = "center";
+      ctx.fillText(label, tx, ty + 0.5);
+      ctx.textAlign = "start";
     }
+    ctx.textBaseline = "alphabetic";
   }
 
-  drawWords(ctx, now, ground) {
+  /** Speed dial near the sleigh while approaching a roof: red too fast, gold safe, pale feather-soft. */
+  drawDial(ctx, s, target) {
+    if (target == null) return;
+    const h = this.world.houses[target];
+    const p = h.patch;
+    const ahead = ((p.x0 + p.x1) / 2 - s.x) * s.d;
+    if (ahead > 750 || ahead < -220 || s.y - p.y > 420) return;
+    const fade = clamp((750 - ahead) / 150, 0, 1);
+    const bad = Math.max(Math.abs(s.vx) / SAFE.vx, Math.max(0, -s.vy) / SAFE.vy);
+    const [sx, sy] = this.toScreen(s.x - s.d * 46, s.y + 70);
+    const R = 17 * clamp(this.sc, 0.8, 1.1);
+    const x = sx;
+    const y = sy;
+    const ang = (v) => Math.PI + clamp(v / 2, 0, 1) * Math.PI; // 0 -> left, 2 -> right
+    ctx.save();
+    ctx.globalAlpha = fade;
+    ctx.fillStyle = C.shadow;
+    ctx.beginPath();
+    ctx.arc(x + 1.5, y + 2.5, R + 4, Math.PI, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = "#EFE6D4";
+    ctx.beginPath();
+    ctx.arc(x, y, R + 4, Math.PI, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.lineWidth = 6;
+    for (const [a0, a1, col] of [[0, 0.6, "#7DBE9E"], [0.6, 1, C.window], [1, 2, C.fast]]) {
+      ctx.strokeStyle = col;
+      ctx.beginPath();
+      ctx.arc(x, y, R - 2, ang(a0), ang(a1));
+      ctx.stroke();
+    }
+    const a = ang(bad);
+    ctx.strokeStyle = C.near;
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.cos(a) * (R + 1), y + Math.sin(a) * (R + 1));
+    ctx.stroke();
+    ctx.fillStyle = C.near;
+    ctx.beginPath();
+    ctx.arc(x, y, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  drawHint(ctx, s, t) {
+    const [sx, sy] = this.toScreen(s.x + s.d * 40, s.y - 22);
+    const text = this.hint;
+    ctx.font = `700 13px ${BODY}`;
+    const w = ctx.measureText(text).width + 18;
+    const x = clamp(sx - w / 2, 8, this.W - w - 8);
+    const y = Math.max(8, sy) + (this.reduced ? 0 : Math.sin(t * 2) * 2);
+    ctx.save();
+    ctx.translate(x + w / 2, y + 12);
+    ctx.rotate(-0.025);
+    ctx.fillStyle = C.shadow;
+    ctx.fillRect(-w / 2 + 2, -12 + 3, w, 24);
+    ctx.fillStyle = "#EFE6D4";
+    ctx.fillRect(-w / 2, -12, w, 24);
+    ctx.fillStyle = C.near;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, 0, 1);
+    ctx.restore();
+    ctx.textAlign = "start";
+    ctx.textBaseline = "alphabetic";
+  }
+
+  drawWords(ctx, now) {
     const keep = [];
     for (const w of this.words) {
       const age = (now - w.t) / 1000;
-      if (age > 1.8) continue;
+      if (age > 1.6) continue;
       keep.push(w);
-      const [sx, sy] = this.toScreen(w.x, w.y, ground);
-      const a = age < 0.15 ? age / 0.15 : age > 1.3 ? (1.8 - age) / 0.5 : 1;
-      const rise = this.reduced ? 0 : age * 26;
-      const size = Math.round((w.big ? 34 : 24) * clamp(this.sc, 0.75, 1.2));
+      const [sx, sy] = this.toScreen(w.x, w.y);
+      const a = age < 0.12 ? age / 0.12 : age > 1.2 ? (1.6 - age) / 0.4 : 1;
+      const rise = this.reduced ? 0 : age * 22;
+      const k = clamp(this.sc, 0.75, 1.15);
+      const size = Math.round((w.kind === "big" ? 30 : w.kind === "thud" ? 36 : w.kind === "pts" ? 24 : 18) * k);
+      const pop = this.reduced || age > 0.2 ? 1 : 0.6 + 0.4 * easeOutBack(age / 0.2);
+      ctx.save();
+      ctx.translate(sx, sy - rise);
+      ctx.scale(pop, pop);
+      if (w.kind === "thud") ctx.rotate(Math.sin(age * 30) * 0.06 * (1 - age));
+      else ctx.rotate(-0.03);
       ctx.font = `800 ${size}px ${DISPLAY}`;
       ctx.textAlign = "center";
       ctx.globalAlpha = clamp(a, 0, 1);
       ctx.fillStyle = C.shadow;
-      ctx.fillText(w.text, sx, sy - rise + 4);
-      ctx.fillStyle = C.snow;
-      ctx.fillText(w.text, sx, sy - rise);
-      ctx.globalAlpha = 1;
-      ctx.textAlign = "start";
+      ctx.fillText(w.text, 2, 4);
+      ctx.fillStyle = w.kind === "pts" ? C.window : w.kind === "thud" ? "#FFB3A6" : C.snow;
+      ctx.fillText(w.text, 0, 0);
+      ctx.restore();
     }
     this.words = keep;
   }
 
-  drawPointer(ctx, snap, ground) {
-    const i = nextTarget(this.world, snap);
+  drawPointer(ctx, snap, i, t) {
     if (i == null) return;
     const h = this.world.houses[i];
     const cx = (h.patch.x0 + h.patch.x1) / 2;
-    const [sx] = this.toScreen(cx, 0, ground);
+    const [sx] = this.toScreen(cx, 0);
     if (sx > 0 && sx < this.W) return;
     const right = sx >= this.W;
-    const y = this.H * (this.W < 760 ? 0.6 : 0.52);
-    const x = right ? this.W - 16 : 16;
-    const label = h.name.split(" ").slice(0, 2).join(" ");
+    const y = this.H * (this.W < 760 ? 0.56 : 0.52);
+    const label = `${h.name.split(" ").slice(0, 2).join(" ")}`;
     ctx.font = `700 14px ${BODY}`;
-    const w = ctx.measureText(label).width + 40;
-    const bx = right ? x - w : x;
-    ctx.fillStyle = C.shadow;
-    roundRect(ctx, bx, y + 4, w, 32, 16);
-    ctx.fill();
-    ctx.fillStyle = C.window;
-    roundRect(ctx, bx, y, w, 32, 16);
-    ctx.fill();
-    ctx.fillStyle = C.near;
-    ctx.beginPath();
+    const w = ctx.measureText(label).width + 44;
+    const nudge = this.reduced ? 0 : Math.sin(t * 4) * 3;
+    const x = right ? this.W - 10 - w + nudge : 10 - nudge;
+    // a kraft arrow tag pointing off-screen
+    const tag = new Path2D();
     if (right) {
-      ctx.moveTo(bx + w - 12, y + 16);
-      ctx.lineTo(bx + w - 22, y + 9);
-      ctx.lineTo(bx + w - 22, y + 23);
+      tag.moveTo(x, y);
+      tag.lineTo(x + w - 16, y + 1);
+      tag.lineTo(x + w, y + 17);
+      tag.lineTo(x + w - 16, y + 34);
+      tag.lineTo(x + 1, y + 33);
     } else {
-      ctx.moveTo(bx + 12, y + 16);
-      ctx.lineTo(bx + 22, y + 9);
-      ctx.lineTo(bx + 22, y + 23);
+      tag.moveTo(x + w, y + 1);
+      tag.lineTo(x + 16, y);
+      tag.lineTo(x, y + 17);
+      tag.lineTo(x + 16, y + 34);
+      tag.lineTo(x + w - 1, y + 33);
     }
-    ctx.fill();
-    ctx.fillText(label, right ? bx + 12 : bx + 28, y + 21);
+    tag.closePath();
+    ctx.fillStyle = C.shadow;
+    ctx.save();
+    ctx.translate(2, 3);
+    ctx.fill(tag);
+    ctx.restore();
+    ctx.fillStyle = C.window;
+    ctx.fill(tag);
+    ctx.fillStyle = C.near;
+    ctx.fillText(label, right ? x + 12 : x + 30, y + 22);
+  }
+
+  drawConfetti(ctx, dt) {
+    if (!this.confetti.length) return;
+    const keep = [];
+    for (const c of this.confetti) {
+      c.age += dt;
+      if (c.age > c.life || c.y > this.H + 20) continue;
+      keep.push(c);
+      c.vy += 260 * dt;
+      c.vx *= 1 - dt * 1.8;
+      c.vy *= 1 - dt * 1.2;
+      c.x += (c.vx + Math.sin(c.age * 5 + c.ph) * 30) * dt;
+      c.y += Math.min(c.vy, 140) * dt;
+      c.rot += c.vr * dt;
+      const flip = Math.cos(c.age * 7 + c.ph);
+      ctx.save();
+      ctx.translate(c.x, c.y);
+      ctx.rotate(c.rot);
+      ctx.scale(1, flip);
+      ctx.globalAlpha = clamp((c.life - c.age) / 0.6, 0, 1);
+      ctx.fillStyle = c.color;
+      ctx.fillRect(-c.w / 2, -c.h / 2, c.w, c.h);
+      ctx.restore();
+    }
+    this.confetti = keep;
   }
 
   drawSnow(dt, depth, camDX) {
     const ctx = this.ctx;
     const { W, H } = this;
-    ctx.fillStyle = depth ? "rgba(244,246,250,0.9)" : "rgba(244,246,250,0.55)";
     const shift = (camDX * this.sc * (depth ? 1.2 : 0.4)) / W;
+    ctx.fillStyle = depth ? "rgba(244,246,250,0.92)" : "rgba(244,246,250,0.55)";
     for (const f of this.flakes) {
       if (f.depth !== depth) continue;
       f.y += (f.v * dt) / H;
       f.s += dt;
       f.x -= shift;
       f.x += (Math.sin(f.s) * 6 * dt) / W;
+      f.rot += dt * 0.6;
       if (f.y > 1.02) { f.y = -0.02; f.x = Math.random(); }
       if (f.x < -0.02) f.x += 1.04;
       if (f.x > 1.02) f.x -= 1.04;
-      ctx.beginPath();
-      ctx.arc(f.x * W, f.y * H, f.r, 0, Math.PI * 2);
-      ctx.fill();
+      if (depth) {
+        // near flakes are little cut-paper stars
+        ctx.save();
+        ctx.translate(f.x * W, f.y * H);
+        ctx.rotate(f.rot);
+        ctx.scale(f.r, f.r);
+        ctx.fill(this.flake);
+        ctx.restore();
+      } else {
+        ctx.beginPath();
+        ctx.arc(f.x * W, f.y * H, f.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
   }
-}
-
-function roundRect(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.roundRect(x, y, w, h, r);
 }
 
 function roofAt(roof, x) {

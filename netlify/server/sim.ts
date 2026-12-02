@@ -24,12 +24,23 @@ export const PHYS = {
   halfLength: 26,
 };
 
-export const LAND = { softVy: 90, softVx: 100 };
+export const LAND = { softVy: 90, softVx: 100, featherVy: 38, featherVx: 60 };
+
+/** Points: how a landing scores. */
+export const POINTS = {
+  feather: 300, firm: 200, thud: 80,
+  chimney: 150, // landed in the chimney zone: the gift goes straight down
+  streak: 100, // per perfect in a row (feather + chimney)
+  bump: 20, // lost on every bounce or snow landing
+  timePerSecond: 4, // bonus for every second left when all gifts are in
+};
+export const CHIMNEY_ZONE = 50; // width of the chimney zone at the chimney end of a patch
 
 export type Outcome = "clean" | "bumpy" | "missed";
+export type Touch = "feather" | "firm" | "thud";
 export type Phase = "countdown" | "flying" | "unloading" | "ended";
 
-export interface Patch { x0: number; x1: number; y: number }
+export interface Patch { x0: number; x1: number; y: number; zone: number }
 export interface Chimney { x0: number; x1: number; top: number }
 export interface House {
   i: number;
@@ -43,7 +54,13 @@ export interface House {
   patch: Patch | null;
   gift: string | null;
 }
-export interface World { seed: number; width: number; houses: House[]; deliveries: number[] }
+export interface Updraft { house: number; x0: number; x1: number; top: number; lift: number }
+export interface Gust { x0: number; x1: number; y0: number; y1: number; vx: number }
+export interface World {
+  seed: number; width: number; houses: House[]; deliveries: number[];
+  updrafts: Updraft[]; // chimney smoke columns over later stops
+  gusts: Gust[]; // tailwind bands
+}
 
 export interface Delivery {
   house: number;
@@ -52,6 +69,9 @@ export interface Delivery {
   gift: string;
   rattles: number;
   at: number | null; // flight time
+  touch: Touch | null;
+  chimney: boolean;
+  pts: number;
 }
 
 export interface SimState {
@@ -73,11 +93,18 @@ export interface SimState {
   rng: number;
   deliveries: Delivery[];
   endReason: "done" | "time" | null;
+  score: number;
+  streak: number; // perfect landings in a row
+  bestStreak: number;
+  inGust: boolean;
+  inUpdraft: boolean;
 }
 
 export type SimEvent =
   | { e: "go" }
-  | { e: "land"; h: number; q: "clean" | "bumpy"; line: string; gift: string }
+  | { e: "land"; h: number; q: "clean" | "bumpy"; line: string; gift: string; touch: Touch; chimney: boolean; pts: number; streak: number; impact: number }
+  | { e: "gust"; on: boolean }
+  | { e: "updraft"; on: boolean }
   | { e: "bounce"; h: number; what: "roof" | "chimney" }
   | { e: "ground" }
   | { e: "turn"; dir: 1 | -1 }
@@ -125,20 +152,20 @@ export const STREETS = [
   "Candlewick Road", "Sledgate",
 ];
 
-// Gift, then condition lines for: clean, clean but rattled, bumpy, missed.
-export const GIFTS: { gift: string; clean: string; rattled: string; bumpy: string; missed: string }[] = [
-  { gift: "Snow globe", clean: "intact", rattled: "snowing indoors, slightly", bumpy: "now a weather event", missed: "still on the sleigh, still snowing" },
-  { gift: "Accordion", clean: "in tune, regrettably", rattled: "one suspiciously musical box", bumpy: "has opinions now", missed: "wheezing gently in the back" },
-  { gift: "Tea set", clean: "all six cups accounted for", rattled: "five cups and a saucer of mystery", bumpy: "now a puzzle", missed: "kept for the elves' break" },
-  { gift: "Model train", clean: "on the rails", rattled: "running a few minutes late", bumpy: "derailed into a sculpture", missed: "cancelled, replacement bus service" },
-  { gift: "Jigsaw, 1,000 pieces", clean: "1,000 pieces, sealed", rattled: "1,000 pieces, freshly shuffled", bumpy: "somewhere between 990 and 1,010 pieces", missed: "unopened, unsolved" },
-  { gift: "Wool jumper", clean: "folded like a shop display", rattled: "folded like a teenager did it", bumpy: "unharmed. It's a jumper", missed: "worn by the reindeer, briefly" },
-  { gift: "Box of baubles", clean: "twelve of twelve", rattled: "eleven, plus glitter", bumpy: "now a box of glitter", missed: "hung on the sleigh instead" },
-  { gift: "Drum kit", clean: "silent until morning, as agreed", rattled: "already heard by the neighbours", bumpy: "played itself one short solo", missed: "the neighbours send their thanks" },
-  { gift: "Gingerbread house", clean: "structurally sound", rattled: "awaiting planning permission", bumpy: "now a gingerbread bungalow", missed: "partly eaten in transit" },
-  { gift: "Telescope", clean: "lens spotless", rattled: "slightly better at looking sideways", bumpy: "now a kaleidoscope", missed: "used to look for the house" },
-  { gift: "Board game", clean: "rules intact, friendships pending", rattled: "dice now loaded", bumpy: "the board survived, the rules did not", missed: "nobody wanted to be the banker" },
-  { gift: "Houseplant", clean: "thriving", rattled: "leaning, philosophically", bumpy: "repotted, mostly into the box", missed: "enjoying the fresh air" },
+// Gift, then condition lines for: clean, clean but rattled, bumpy, missed, feather-soft.
+export const GIFTS: { gift: string; clean: string; rattled: string; bumpy: string; missed: string; feather: string }[] = [
+  { gift: "Snow globe", clean: "intact", rattled: "snowing indoors, slightly", bumpy: "now a weather event", missed: "still on the sleigh, still snowing", feather: "not one flake disturbed" },
+  { gift: "Accordion", clean: "in tune, regrettably", rattled: "one suspiciously musical box", bumpy: "has opinions now", missed: "wheezing gently in the back", feather: "didn't even sigh" },
+  { gift: "Tea set", clean: "all six cups accounted for", rattled: "five cups and a saucer of mystery", bumpy: "now a puzzle", missed: "kept for the elves' break", feather: "the tea is still warm somehow" },
+  { gift: "Model train", clean: "on the rails", rattled: "running a few minutes late", bumpy: "derailed into a sculpture", missed: "cancelled, replacement bus service", feather: "arrived before the timetable said it would" },
+  { gift: "Jigsaw, 1,000 pieces", clean: "1,000 pieces, sealed", rattled: "1,000 pieces, freshly shuffled", bumpy: "somewhere between 990 and 1,010 pieces", missed: "unopened, unsolved", feather: "the box was never told it moved" },
+  { gift: "Wool jumper", clean: "folded like a shop display", rattled: "folded like a teenager did it", bumpy: "unharmed. It's a jumper", missed: "worn by the reindeer, briefly", feather: "still smells of the shop" },
+  { gift: "Box of baubles", clean: "twelve of twelve", rattled: "eleven, plus glitter", bumpy: "now a box of glitter", missed: "hung on the sleigh instead", feather: "they never knew they flew" },
+  { gift: "Drum kit", clean: "silent until morning, as agreed", rattled: "already heard by the neighbours", bumpy: "played itself one short solo", missed: "the neighbours send their thanks", feather: "not a single cymbal noticed" },
+  { gift: "Gingerbread house", clean: "structurally sound", rattled: "awaiting planning permission", bumpy: "now a gingerbread bungalow", missed: "partly eaten in transit", feather: "the icing didn't crack, the elves wept" },
+  { gift: "Telescope", clean: "lens spotless", rattled: "slightly better at looking sideways", bumpy: "now a kaleidoscope", missed: "used to look for the house", feather: "still pointed at the same star" },
+  { gift: "Board game", clean: "rules intact, friendships pending", rattled: "dice now loaded", bumpy: "the board survived, the rules did not", missed: "nobody wanted to be the banker", feather: "the pieces are exactly where they started" },
+  { gift: "Houseplant", clean: "thriving", rattled: "leaning, philosophically", bumpy: "repotted, mostly into the box", missed: "enjoying the fresh air", feather: "didn't drop a leaf, deeply moved" },
 ];
 
 export function giftIndex(name: string) {
@@ -201,7 +228,8 @@ export function makeWorld(seed: number): World {
       // Chimney on the far right of the roof; the rest is the landing patch.
       const cw = 26;
       chimney = { x0: right - cw - 8, x1: right - 8, top: top + 46 };
-      patch = { x0: left + 6, x1: chimney.x0 - 14, y: top };
+      const px1 = chimney.x0 - 14;
+      patch = { x0: left + 6, x1: px1, y: top, zone: px1 - CHIMNEY_ZONE };
     } else if (kind !== "stepped" && rng.next() < 0.55) {
       const cw = rng.range(18, 26);
       const cxx = rng.range(x0 + w * 0.2, x1 - w * 0.2 - cw);
@@ -225,11 +253,21 @@ export function makeWorld(seed: number): World {
       x0: round1(x0), x1: round1(x1), wall: round1(wall),
       roof: roof.map(([a, b]) => [round1(a), round1(b)] as [number, number]),
       chimney: chimney && { x0: round1(chimney.x0), x1: round1(chimney.x1), top: round1(chimney.top) },
-      delivery, patch: patch && { x0: round1(patch.x0), x1: round1(patch.x1), y: round1(patch.y) }, gift,
+      delivery, patch: patch && { x0: round1(patch.x0), x1: round1(patch.x1), y: round1(patch.y), zone: round1(patch.zone) }, gift,
     });
     x = x1 + rng.range(50, 130);
   }
-  return { seed, width: Math.round(x + 400), houses, deliveries };
+  // Weather for the later stops. Derived from the finished houses only, so the
+  // town itself is exactly what it was before there was any weather.
+  const updrafts: Updraft[] = [];
+  deliveries.slice(1).forEach((hi, k) => {
+    const c = houses[hi].chimney!;
+    updrafts.push({ house: hi, x0: round1(c.x0 - 46), x1: round1(c.x1 + 30), top: round1(c.top + 200), lift: k === 0 ? 90 : 130 });
+  });
+  const last = houses[deliveries[2]].patch!;
+  const gx0 = round1(last.x0 - 600);
+  const gusts: Gust[] = [{ x0: gx0, x1: round1(gx0 + 350), y0: 180, y1: 420, vx: 70 }];
+  return { seed, width: Math.round(x + 400), houses, deliveries, updrafts, gusts };
 }
 
 const round1 = (v: number) => Math.round(v * 10) / 10;
@@ -278,8 +316,10 @@ export function initialState(world: World): SimState {
     rng: (world.seed * 2654435761) >>> 0,
     deliveries: world.deliveries.map((i) => ({
       house: i, outcome: null, line: null, gift: world.houses[i].gift ?? "Parcel", rattles: 0, at: null,
+      touch: null, chimney: false, pts: 0,
     })),
     endReason: null,
+    score: 0, streak: 0, bestStreak: 0, inGust: false, inUpdraft: false,
   };
 }
 
@@ -294,10 +334,58 @@ function rand(s: SimState) {
   return v;
 }
 
-export function conditionLine(gift: string, outcome: Outcome, rattles: number): string {
+export function conditionLine(gift: string, outcome: Outcome, rattles: number, touch: Touch | null = null): string {
   const g = GIFTS[giftIndex(gift)] ?? GIFTS[0];
-  const line = outcome === "missed" ? g.missed : outcome === "bumpy" ? g.bumpy : rattles > 0 ? g.rattled : g.clean;
+  const line = outcome === "missed" ? g.missed
+    : outcome === "bumpy" ? g.bumpy
+    : rattles > 0 ? g.rattled
+    : touch === "feather" ? g.feather
+    : g.clean;
   return `${g.gift}: ${line}`;
+}
+
+export function touchFor(vx: number, vy: number): Touch {
+  const ax = Math.abs(vx);
+  const ay = Math.abs(vy);
+  if (ay >= LAND.softVy || ax >= LAND.softVx) return "thud";
+  if (ay < LAND.featherVy && ax < LAND.featherVx) return "feather";
+  return "firm";
+}
+
+/** Score one landing. Mutates streak and score. */
+export function scoreLanding(s: SimState, touch: Touch, chimney: boolean): number {
+  let pts = POINTS[touch] + (chimney ? POINTS.chimney : 0);
+  if (touch === "feather" && chimney) {
+    s.streak++;
+    s.bestStreak = Math.max(s.bestStreak, s.streak);
+    pts += POINTS.streak * s.streak;
+  } else {
+    s.streak = 0;
+  }
+  s.score += pts;
+  return pts;
+}
+
+function bump(s: SimState) {
+  s.score = Math.max(0, s.score - POINTS.bump);
+}
+
+/** The active updraft under the sleigh, and how hard it lifts (0..1 fade). */
+export function updraftAt(s: SimState, world: World): { u: Updraft; k: number } | null {
+  for (const u of world.updrafts) {
+    if (s.x < u.x0 || s.x > u.x1 || s.y >= u.top) continue;
+    const d = s.deliveries.find((d) => d.house === u.house);
+    if (!d || d.outcome !== null) continue;
+    const h = world.houses[u.house];
+    const floor = h.patch ? h.patch.y : 0;
+    return { u, k: clamp((u.top - s.y) / Math.max(1, u.top - floor), 0, 1) };
+  }
+  return null;
+}
+
+export function gustAt(s: SimState, world: World): Gust | null {
+  for (const g of world.gusts) if (s.x >= g.x0 && s.x <= g.x1 && s.y >= g.y0 && s.y <= g.y1) return g;
+  return null;
 }
 
 /** Advance one tick. Mutates `s`, returns what happened. */
@@ -359,10 +447,22 @@ export function step(s: SimState, world: World, input: { r: number; b: number })
     }
   }
 
-  const want = s.dir * (PHYS.brakeSpeed + (PHYS.cruise - PHYS.brakeSpeed) * (1 - b) * (1 - b));
+  const gust = gustAt(s, world);
+  if (!!gust !== s.inGust) {
+    s.inGust = !!gust;
+    ev.push({ e: "gust", on: s.inGust });
+  }
+  const draft = updraftAt(s, world);
+  if (!!draft !== s.inUpdraft) {
+    s.inUpdraft = !!draft;
+    ev.push({ e: "updraft", on: s.inUpdraft });
+  }
+
+  const want = s.dir * (PHYS.brakeSpeed + (PHYS.cruise - PHYS.brakeSpeed) * (1 - b) * (1 - b)) + (gust ? gust.vx * (1 - 0.5 * b) : 0);
   const k = PHYS.accel + PHYS.brakeAccel * b;
   s.vx += (want - s.vx) * Math.min(1, k * DT);
-  const ay = -PHYS.gravity + PHYS.baseLift * (1 - PHYS.brakeLiftLoss * b) + PHYS.reinLift * r - PHYS.vDamp * s.vy;
+  const ay = -PHYS.gravity + PHYS.baseLift * (1 - PHYS.brakeLiftLoss * b) + PHYS.reinLift * r - PHYS.vDamp * s.vy
+    + (draft ? draft.u.lift * draft.k : 0);
   s.vy += ay * DT;
   s.vx = clamp(s.vx, -PHYS.maxVx, PHYS.maxVx);
   s.vy = clamp(s.vy, -PHYS.maxVy, PHYS.maxVy);
@@ -382,6 +482,7 @@ export function step(s: SimState, world: World, input: { r: number; b: number })
     s.vx *= 0.6;
     s.rattles++;
     s.bounces++;
+    bump(s);
     ev.push({ e: "ground" });
   } else {
     const a = s.x - PHYS.halfLength;
@@ -394,11 +495,16 @@ export function step(s: SimState, world: World, input: { r: number; b: number })
       const d = s.deliveries.find((d) => d.house === h.i && d.outcome === null);
       const p = h.patch;
       if (d && p && !top.chimney && s.x >= p.x0 && s.x <= p.x1) {
-        const soft = Math.abs(s.vy) < LAND.softVy && Math.abs(s.vx) < LAND.softVx;
-        const q = soft ? "clean" : "bumpy";
+        const touch = touchFor(s.vx, s.vy);
+        const q = touch === "thud" ? "bumpy" : "clean";
+        const chimney = s.x >= p.zone;
+        const impact = Math.round(Math.abs(s.vy) * 10) / 10;
         d.outcome = q;
         d.rattles = s.rattles;
-        d.line = conditionLine(d.gift, q, s.rattles);
+        d.touch = touch;
+        d.chimney = chimney;
+        d.pts = scoreLanding(s, touch, chimney);
+        d.line = conditionLine(d.gift, q, s.rattles, touch);
         d.at = s.t;
         s.rattles = 0;
         s.phase = "unloading";
@@ -407,7 +513,11 @@ export function step(s: SimState, world: World, input: { r: number; b: number })
         s.y = p.y;
         s.vx = 0;
         s.vy = 0;
-        ev.push({ e: "land", h: h.i, q, line: d.line, gift: d.gift });
+        if (s.inUpdraft) {
+          s.inUpdraft = false;
+          ev.push({ e: "updraft", on: false });
+        }
+        ev.push({ e: "land", h: h.i, q, line: d.line, gift: d.gift, touch, chimney, pts: d.pts, streak: s.streak, impact });
         break;
       }
       // Bounce: pop up, lose speed, rattle the cargo.
@@ -416,6 +526,7 @@ export function step(s: SimState, world: World, input: { r: number; b: number })
       s.vx *= 0.5;
       s.rattles++;
       s.bounces++;
+      bump(s);
       s.graceHouse = h.i;
       s.grace = 0.25;
       ev.push({ e: "bounce", h: h.i, what: top.chimney ? "chimney" : "roof" });
@@ -434,6 +545,7 @@ function finish(s: SimState, reason: "done" | "time", ev: SimEvent[]): SimEvent[
   s.endReason = reason;
   s.vx = 0;
   s.vy = 0;
+  if (reason === "done") s.score += Math.max(0, Math.round((FLIGHT_LIMIT - s.t) * POINTS.timePerSecond));
   for (const d of s.deliveries) {
     if (d.outcome === null) {
       d.outcome = "missed";

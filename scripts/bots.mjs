@@ -4,7 +4,8 @@
 // The reins bot creates a room and flies; the brake bot joins a few seconds
 // into the flight (so the autopilot handover is exercised) and brakes.
 // Checks: both bots see byte-identical snapshots, the handover event arrives,
-// both get the same receipt id, and the receipt can be fetched over HTTP.
+// both get the same receipt id, the receipt can be fetched over HTTP, and
+// (because bots never make the board) the flight stays off tonight's board.
 
 import { autopilotBrake, simpleReins } from "../netlify/server/sim.ts";
 
@@ -117,8 +118,11 @@ const r = reins.receipt;
 console.log(`snapshots: reins ${reins.snaps.size}, brake ${brake.snaps.size}, same tick ${common}, differing ${diff}`);
 console.log(`handover: ${taken ? `brake taken by ${taken.name}` : "missing"}`);
 console.log(`landings: ${landings.map((l) => l.q).join(", ") || "none"}`);
-console.log(`receipt ${r.id}: ${r.clean} clean, ${r.time} s, ${r.teamwork.line}`);
-for (const d of r.deliveries) console.log(`  ${d.house}: ${d.line} (${d.outcome})`);
+console.log(`receipt ${r.id}: ${r.clean} clean, ${r.time} s, score ${r.score}, stamp ${r.grade?.stamp} ("${r.grade?.note}")`);
+console.log(`  headline: ${r.headline}`);
+for (const d of r.deliveries) console.log(`  ${d.house}: ${d.line} (${d.touch}${d.chimney ? ", down the chimney" : ""}, ${d.pts} pts)`);
+for (const line of r.crewLines ?? []) console.log(`  crew: ${line}`);
+console.log(`  ${r.teamwork.line}`);
 if (reins.pings.length) console.log(`ping: median ${reins.pings.sort((a, b) => a - b)[reins.pings.length >> 1].toFixed(1)} ms`);
 
 if (common < 50) fail(`too few shared snapshots (${common})`);
@@ -127,20 +131,23 @@ if (!taken) fail("no 'brake taken' event after the brake bot joined");
 if (brake.receipt.id !== r.id) fail(`receipt ids differ: ${r.id} vs ${brake.receipt.id}`);
 if (r.deliveries.length !== 3) fail("receipt should list 3 deliveries");
 if (!(r.teamwork.human > 0 && r.teamwork.autopilot > 0)) fail("teamwork should show both human and autopilot brake time");
+if (typeof r.score !== "number" || !r.grade?.stamp || !r.headline) fail("receipt is missing score, grade or headline");
+if (!Array.isArray(r.crewLines) || r.crewLines.length < 3) fail(`expected crew lines for reins, brake and autopilot, got ${JSON.stringify(r.crewLines)}`);
+const lastSnap = JSON.parse([...reins.snaps.values()].at(-1));
+if (typeof lastSnap.sc !== "number" || !Array.isArray(lastSnap.tg) || !Array.isArray(lastSnap.ch)) fail("snapshot is missing sc/tg/ch");
 
 const res = await fetch(`${base}/api/receipt/${r.id}`);
 if (!res.ok) fail(`GET /api/receipt/${r.id} returned ${res.status}`);
 const fetched = (await res.json()).receipt;
 if (fetched.id !== r.id) fail("fetched receipt does not match");
-// The board is written in the background after the flight, so give it a moment.
-let onBoard = false;
-let board = { board: [] };
-for (let i = 0; i < 20 && !onBoard; i++) {
-  board = await (await fetch(`${base}/api/board`)).json();
-  onBoard = board.board.some((b) => b.id === r.id);
-  if (!onBoard) await new Promise((res) => setTimeout(res, 250));
-}
-console.log(`board has ${board.board.length} flight(s); ours ${onBoard ? "is" : "is not"} on it (it only lists the best 10)`);
+// The board is written in the background after the flight, so give it a moment,
+// then check the bots' flight was kept off it.
+await new Promise((res) => setTimeout(res, 1000));
+const board = await (await fetch(`${base}/api/board`)).json();
+if (!Array.isArray(board.board) || !Array.isArray(board.pairs) || !Array.isArray(board.solo)) fail(`unexpected /api/board shape: ${JSON.stringify(board).slice(0, 120)}`);
+const listed = [...board.board, ...board.pairs, ...board.solo];
+if (listed.some((b) => b.id === r.id || b.crew.some((n) => /bot/i.test(n)))) fail("a bot flight made it onto the board");
+console.log(`board: ${board.board.length} flight(s), ${board.pairs.length} pair, ${board.solo.length} solo; bots kept off it`);
 
 reins.ws.close();
 brake.ws.close();

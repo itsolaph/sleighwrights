@@ -1,9 +1,12 @@
 // Rooms live in this process's memory. One server instance owns every sleigh,
 // steps them all from one 30 Hz loop, and broadcasts snapshots at 15 Hz.
+// Every couple of seconds each live room is also written to Netlify Blobs, so
+// if the platform swaps the instance, the next one picks the flight back up.
 
 import type { WebSocket } from "@netlify/server";
+import { getStore } from "@netlify/blobs";
 import * as sim from "./sim.ts";
-import { addToBoard, buildReceipt, newReceiptId, saveReceipt, type CrewEntry, type Receipt } from "./receipts.ts";
+import { addToBoard, buildReceipt, newReceiptId, saveReceipt, type CrewEntry, type HumanStats, type Receipt } from "./receipts.ts";
 
 export type Seat = "reins" | "brake" | "spectator";
 
@@ -23,16 +26,24 @@ const MAX_SOCKETS = 10; // 2 seats + 8 spectators
 const MAX_ROOMS = 300;
 const EMPTY_ROOM_TTL = 10 * 60 * 1000;
 const TICK_MS = 1000 / sim.TICK_HZ;
+const SAVE_EVERY_MS = 2000;
+export const SAVE_MAX_AGE = 15 * 60 * 1000;
+export const SAVE_ENDED_MAX_AGE = 2 * 60 * 1000;
+const RESTORED_FRESH_MS = 10_000;
 
 export const ELF_NAMES = [
   "Pip", "Juniper", "Tinsel", "Bramble", "Clementine", "Fennel", "Holly", "Marzipan",
   "Nutmeg", "Quill", "Sprocket", "Thimble", "Wick", "Ember", "Pudding", "Clove",
 ];
 
+/** Four letters that name this server process, so a swap is visible. */
+export const INSTANCE = Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => CODE_LETTERS[b % CODE_LETTERS.length]).join("");
+
 export const stats = {
   flights: 0,
   measuredHz: sim.TICK_HZ,
   startedAt: Date.now(),
+  restored: 0,
 };
 
 const rooms = new Map<string, Room>();
@@ -59,6 +70,69 @@ const send = (ws: WebSocket | null, msg: unknown) => {
   if (ws && ws.readyState === 1) ws.send(typeof msg === "string" ? msg : JSON.stringify(msg));
 };
 
+// ---------- room snapshots in Blobs ----------
+
+export interface SavedRoom {
+  v: 1;
+  code: string;
+  flight: number;
+  seed: number;
+  tick: number;
+  state: sim.SimState;
+  members: { cid: string; name: string; seat: Seat }[];
+  humanBrakeTicks: number;
+  autoBrakeTicks: number;
+  crewLog: CrewEntry[];
+  stats: HumanStats[];
+  receipt: Receipt | null;
+  savedAt: number;
+}
+
+/** The bits of a Blobs store the room snapshots use. Swappable for tests. */
+export interface RoomStore {
+  get(key: string): Promise<unknown>;
+  set(key: string, value: SavedRoom): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
+const blobsRoomStore: RoomStore = {
+  async get(key) {
+    return getStore({ name: "rooms", consistency: "strong" }).get(key, { type: "json" });
+  },
+  async set(key, value) {
+    await getStore({ name: "rooms", consistency: "strong" }).setJSON(key, value);
+  },
+  async delete(key) {
+    await getStore({ name: "rooms", consistency: "strong" }).delete(key);
+  },
+};
+
+let roomStore: RoomStore = blobsRoomStore;
+export function setRoomStore(store: RoomStore | null) {
+  roomStore = store ?? blobsRoomStore;
+}
+
+const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+/** Is this a room snapshot we can safely fly from? */
+export function validSaved(x: unknown, code: string, now = Date.now()): x is SavedRoom {
+  if (!x || typeof x !== "object") return false;
+  const s = x as Partial<SavedRoom>;
+  if (s.v !== 1 || s.code !== code || !isNum(s.seed) || !isNum(s.tick) || !isNum(s.flight) || !isNum(s.savedAt)) return false;
+  if (!Array.isArray(s.members) || !Array.isArray(s.crewLog) || !Array.isArray(s.stats)) return false;
+  const st = s.state as Partial<sim.SimState> | undefined;
+  if (!st || typeof st !== "object" || !isNum(st.x) || !isNum(st.y) || !isNum(st.t) || !Array.isArray(st.deliveries) || st.deliveries.length !== 3) return false;
+  if (!["countdown", "flying", "unloading", "ended"].includes(st.phase as string)) return false;
+  const age = now - s.savedAt;
+  if (age > SAVE_MAX_AGE || age < -60_000) return false;
+  if (st.phase === "ended" && age > SAVE_ENDED_MAX_AGE) return false;
+  return true;
+}
+
+function newStats(name: string, seat: "reins" | "brake"): HumanStats {
+  return { name, seat, presses: 0, heldTicks: 0, late: 0, climbs: 0, dives: 0, bumps: 0, lastB: 0, lastR: 0 };
+}
+
 export class Room {
   code: string;
   members = new Map<string, Member>();
@@ -71,23 +145,28 @@ export class Room {
   humanBrakeTicks = 0;
   autoBrakeTicks = 0;
   crewLog = new Map<string, CrewEntry>();
+  human = new Map<string, HumanStats>();
   receipt: Receipt | null = null;
   emptySince = 0;
   createdAt = Date.now();
+  restoredAt = 0;
+  savedTick = -1;
+  saving = false;
 
-  constructor(code: string) {
+  constructor(code: string, seed?: number) {
     this.code = code;
-    this.newFlight();
+    this.newFlight(seed);
   }
 
-  newFlight() {
+  newFlight(seed?: number) {
     this.flight++;
-    this.seed = newSeed();
+    this.seed = seed ?? newSeed();
     this.world = sim.makeWorld(this.seed);
     this.state = sim.initialState(this.world);
     this.humanBrakeTicks = 0;
     this.autoBrakeTicks = 0;
     this.crewLog.clear();
+    this.human.clear();
     this.receipt = null;
     for (const m of this.members.values()) {
       m.r = 0;
@@ -188,6 +267,7 @@ export class Room {
     return {
       type: "welcome", code: this.code, cid: m.cid, name: m.name, seat: m.seat,
       flight: this.flight, world: this.world, receipt: this.receipt,
+      restored: this.restoredAt > 0 && Date.now() - this.restoredAt < RESTORED_FRESH_MS,
     };
   }
 
@@ -201,6 +281,16 @@ export class Room {
     if (m.seat === "brake" && typeof msg.b === "number") m.b = Math.max(0, Math.min(1, msg.b));
   }
 
+  statsFor(name: string, seat: "reins" | "brake"): HumanStats {
+    const key = `${name}|${seat}`;
+    let st = this.human.get(key);
+    if (!st) {
+      st = newStats(name, seat);
+      this.human.set(key, st);
+    }
+    return st;
+  }
+
   step() {
     this.tick++;
     const s = this.state;
@@ -209,15 +299,37 @@ export class Room {
     const brake = this.holder("brake");
     const r = reins ? reins.r : 0;
     const b = brake ? brake.b : sim.autopilotBrake(s, this.world);
+    let rs: HumanStats | null = null;
+    let bs: HumanStats | null = null;
     if (s.phase === "flying" || s.phase === "unloading") {
       if (brake) this.humanBrakeTicks++;
       else this.autoBrakeTicks++;
-      if (reins) this.crewLog.set(`${reins.name}|reins`, { name: reins.name, seat: "reins" });
-      if (brake) this.crewLog.set(`${brake.name}|brake`, { name: brake.name, seat: "brake" });
+      if (reins) {
+        this.crewLog.set(`${reins.name}|reins`, { name: reins.name, seat: "reins" });
+        rs = this.statsFor(reins.name, "reins");
+      }
+      if (brake) {
+        this.crewLog.set(`${brake.name}|brake`, { name: brake.name, seat: "brake" });
+        bs = this.statsFor(brake.name, "brake");
+      }
+    }
+    if (s.phase === "flying") {
+      if (rs) {
+        if (r > 0.35 && rs.lastR <= 0.35) rs.climbs++;
+        if (r < -0.35 && rs.lastR >= -0.35) rs.dives++;
+        rs.lastR = r;
+      }
+      if (bs) {
+        if (b > 0.2 && bs.lastB <= 0.2) bs.presses++;
+        if (b > 0.2) bs.heldTicks++;
+        bs.lastB = b;
+      }
     }
     const ev = sim.step(s, this.world, { r, b });
     for (const e of ev) {
       this.events.push(e);
+      if ((e.e === "bounce" || e.e === "ground") && rs) rs.bumps++;
+      if (e.e === "land" && e.touch === "thud" && bs) bs.late++;
       if (e.e === "end") this.finish();
     }
   }
@@ -231,11 +343,13 @@ export class Room {
       id: newReceiptId(), ts: Date.now(), flight: this.flight, time: s.t, reason: s.endReason ?? "time",
       crew, deliveries: s.deliveries, world: this.world, bounces: s.bounces,
       humanBrake: this.humanBrakeTicks / sim.TICK_HZ, autoBrake: this.autoBrakeTicks / sim.TICK_HZ,
+      score: s.score, bestStreak: s.bestStreak, stats: [...this.human.values()], tickHz: sim.TICK_HZ,
     });
     this.receipt = receipt;
     this.broadcast(JSON.stringify({ type: "receipt", receipt }));
     // Persist in the background; the flight never waits for storage.
     void saveReceipt(receipt).then(() => addToBoard(receipt)).catch(() => {});
+    void this.save();
   }
 
   snapshot(): string {
@@ -258,6 +372,10 @@ export class Room {
       hold: this.paused ? "reins" : null,
       seats: { reins: reins?.name ?? null, brake: brake?.name ?? null, watching: this.connected().filter((m) => m.seat === "spectator").length },
       dl: s.deliveries.map((d) => d.outcome),
+      sc: Math.round(s.score),
+      st: s.streak,
+      tg: s.deliveries.map((d) => (d.outcome === "missed" ? "missed" : d.touch)),
+      ch: s.deliveries.map((d) => d.chimney),
       ev: this.events,
     };
     this.events = [];
@@ -266,6 +384,57 @@ export class Room {
 
   broadcast(text: string) {
     for (const m of this.members.values()) send(m.socket, text);
+  }
+
+  // ---------- persistence ----------
+
+  toSaved(now = Date.now()): SavedRoom {
+    return {
+      v: 1, code: this.code, flight: this.flight, seed: this.seed, tick: this.tick,
+      state: structuredClone(this.state),
+      members: [...this.members.values()].map((m) => ({ cid: m.cid, name: m.name, seat: m.seat })),
+      humanBrakeTicks: this.humanBrakeTicks, autoBrakeTicks: this.autoBrakeTicks,
+      crewLog: [...this.crewLog.values()],
+      stats: [...this.human.values()].map((h) => ({ ...h })),
+      receipt: this.receipt,
+      savedAt: now,
+    };
+  }
+
+  static fromSaved(saved: SavedRoom): Room {
+    const room = new Room(saved.code, saved.seed);
+    room.flight = saved.flight;
+    room.tick = saved.tick;
+    room.state = structuredClone(saved.state);
+    room.humanBrakeTicks = saved.humanBrakeTicks;
+    room.autoBrakeTicks = saved.autoBrakeTicks;
+    for (const c of saved.crewLog) room.crewLog.set(`${c.name}|${c.seat}`, { name: c.name, seat: c.seat });
+    for (const h of saved.stats) room.human.set(`${h.name}|${h.seat}`, { ...newStats(h.name, h.seat), ...h });
+    room.receipt = saved.receipt ?? null;
+    const now = Date.now();
+    for (const m of saved.members) {
+      if (typeof m.cid !== "string") continue;
+      const seat: Seat = m.seat === "reins" || m.seat === "brake" ? m.seat : "spectator";
+      room.members.set(m.cid, { cid: m.cid, name: cleanName(m.name), seat, socket: null, r: 0, b: 0, bucket: 25, bucketAt: now });
+    }
+    room.savedTick = saved.tick;
+    room.emptySince = now; // nobody is connected yet
+    return room;
+  }
+
+  /** Write this room to Blobs. One write in flight per room; never throws. */
+  async save(): Promise<void> {
+    if (this.saving) return;
+    this.saving = true;
+    const tick = this.tick;
+    try {
+      await roomStore.set(this.code, this.toSaved());
+      this.savedTick = tick;
+    } catch {
+      /* Blobs unavailable: the room just won't survive a swap */
+    } finally {
+      this.saving = false;
+    }
   }
 }
 
@@ -284,6 +453,51 @@ export function getRoom(code: string): Room | undefined {
   return rooms.get(code.toUpperCase());
 }
 
+const restoring = new Map<string, Promise<Room | null>>();
+
+/** Bring a room back from its last Blobs snapshot (after an instance swap). */
+export function restoreRoom(raw: string): Promise<Room | null> {
+  const code = raw.toUpperCase();
+  if (!/^[A-Z]{4}$/.test(code)) return Promise.resolve(null);
+  const have = rooms.get(code);
+  if (have) return Promise.resolve(have);
+  let p = restoring.get(code);
+  if (!p) {
+    p = (async () => {
+      try {
+        if (rooms.size >= MAX_ROOMS) gc(true);
+        if (rooms.size >= MAX_ROOMS) return null;
+        const saved = await roomStore.get(code);
+        if (!validSaved(saved, code)) return null;
+        const again = rooms.get(code);
+        if (again) return again;
+        const room = Room.fromSaved(saved);
+        room.restoredAt = Date.now();
+        room.events.push({ e: "restored" });
+        rooms.set(code, room);
+        stats.restored++;
+        ensureLoop();
+        return room;
+      } catch {
+        return null;
+      } finally {
+        restoring.delete(code);
+      }
+    })();
+    restoring.set(code, p);
+  }
+  return p;
+}
+
+/** Save every room now (shutdown). Resolves after all writes or the timeout. */
+export async function saveAll(timeoutMs = 1500): Promise<void> {
+  const all = Promise.all([...rooms.values()].map((r) => {
+    r.saving = false; // a stale periodic write must not block the final one
+    return r.save();
+  }));
+  await Promise.race([all, new Promise((res) => setTimeout(res, timeoutMs).unref?.())]);
+}
+
 export function roomCount() {
   return rooms.size;
 }
@@ -298,7 +512,10 @@ function gc(aggressive = false) {
   const now = Date.now();
   for (const [code, r] of rooms) {
     const ttl = aggressive ? 60_000 : EMPTY_ROOM_TTL;
-    if (r.emptySince && now - r.emptySince > ttl) rooms.delete(code);
+    if (r.emptySince && now - r.emptySince > ttl) {
+      rooms.delete(code);
+      void roomStore.delete(code).catch(() => {});
+    }
   }
 }
 
@@ -310,6 +527,8 @@ export function deckFor(room: Room) {
     flights: stats.flights,
     crew: room.connected().length,
     rooms: rooms.size,
+    inst: INSTANCE,
+    restored: stats.restored,
   };
 }
 
@@ -321,13 +540,23 @@ let acc = 0;
 let ticksInWindow = 0;
 let windowStart = 0;
 let lastDeck = 0;
+let lastSave = 0;
 
 function ensureLoop() {
   if (loop) return;
   last = performance.now();
   windowStart = last;
+  lastSave = last;
   acc = 0;
   loop = setInterval(runLoop, 5);
+}
+
+/** For tests: stop the loop and forget every room. */
+export function resetRooms() {
+  if (loop) clearInterval(loop);
+  loop = null;
+  rooms.clear();
+  restoring.clear();
 }
 
 function runLoop() {
@@ -349,6 +578,12 @@ function runLoop() {
     stats.measuredHz = (ticksInWindow * 1000) / (now - windowStart);
     ticksInWindow = 0;
     windowStart = now;
+  }
+  if (now - lastSave >= SAVE_EVERY_MS) {
+    lastSave = now;
+    for (const room of rooms.values()) {
+      if (room.connected().length && room.tick !== room.savedTick) void room.save();
+    }
   }
   if (now - lastDeck >= 1000) {
     lastDeck = now;

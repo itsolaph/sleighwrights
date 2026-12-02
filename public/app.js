@@ -2,11 +2,15 @@ import { Link, SnapBuffer } from "./js/net.js";
 import { Scene, nextTarget } from "./js/scene.js";
 import { Controls } from "./js/controls.js";
 import { drawQR } from "./js/qr.js";
+import { cutAll } from "./js/paper.js";
+import { printReceipt, receiptPicture } from "./js/receipt.js";
 import * as audio from "./js/audio.js";
 
 const $ = (id) => document.getElementById(id);
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const coarse = matchMedia("(pointer: coarse)").matches;
+const canVibrate = "vibrate" in navigator;
+const buzz = (p) => canVibrate && !reducedMotion && navigator.vibrate(p);
 
 const ELF_NAMES = ["Pip", "Juniper", "Tinsel", "Bramble", "Clementine", "Fennel", "Holly", "Marzipan", "Nutmeg", "Quill", "Sprocket", "Thimble", "Wick", "Ember", "Pudding", "Clove"];
 const FLIGHT_LIMIT = 75;
@@ -22,19 +26,17 @@ if (!cid) {
   cid = crypto.randomUUID();
   sessionStorage.setItem("sleighwrights:cid", cid);
 }
-const randomName = (not) => {
-  let n;
-  do n = ELF_NAMES[Math.floor(Math.random() * ELF_NAMES.length)]; while (n === not);
-  return n;
-};
 const nameInput = $("name");
-nameInput.value = store.get("sleighwrights:name", "") || randomName();
+nameInput.value = store.get("sleighwrights:name", "") || ELF_NAMES[Math.floor(Math.random() * ELF_NAMES.length)];
 const myName = () => nameInput.value.trim().slice(0, 16) || "Pip";
-nameInput.addEventListener("change", () => store.set("sleighwrights:name", myName()));
-$("reroll").addEventListener("click", () => {
-  nameInput.value = randomName(nameInput.value);
-  store.set("sleighwrights:name", nameInput.value);
+nameInput.addEventListener("change", () => {
+  nameInput.value = myName();
+  store.set("sleighwrights:name", myName());
 });
+nameInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") nameInput.blur();
+});
+nameInput.addEventListener("focus", () => nameInput.select());
 
 // ---------- title: cut-out letters ----------
 
@@ -53,6 +55,7 @@ $("reroll").addEventListener("click", () => {
     word.append(s);
   });
 }
+cutAll();
 
 // ---------- scene ----------
 
@@ -61,18 +64,17 @@ const scene = new Scene($("scene"), { reducedMotion });
 const buf = new SnapBuffer(100);
 const link = new Link();
 let world = null;
-let townWorld = null;
 let view = "start";
 let seat = "spectator";
 let code = null;
 let flightNo = 0;
 let lastReceipt = null;
-let readOnlyReceipt = false;
 const pending = [];
 let lastSnap = null;
+let landedThisFlight = 0;
+let windOn = { gust: false, updraft: false };
 
 fetch("/api/town").then((r) => r.json()).then(({ world: w }) => {
-  townWorld = w;
   if (view === "start") {
     scene.setWorld(w);
     scene.camX = 260;
@@ -93,6 +95,7 @@ const controls = new Controls({
   send: (m) => link.send(m),
   track: $("rein-track"),
   thumb: $("rein-thumb"),
+  ropes: [$("rope-a"), $("rope-b")],
   pedal: $("pedal"),
 });
 
@@ -108,10 +111,11 @@ soundBtn.addEventListener("click", () => {
   audio.setSound(!audio.isOn());
   paintSound();
 });
-// Restore the preference on the first gesture (audio can't start before one).
+// Sound is on unless you turned it off; it can only start after a first gesture.
 if (audio.soundPreference()) {
-  addEventListener("pointerdown", () => { audio.setSound(true); paintSound(); }, { once: true });
-  addEventListener("keydown", () => { audio.setSound(true); paintSound(); }, { once: true });
+  const unlock = () => { if (!audio.isOn()) { audio.setSound(true, false); paintSound(); } };
+  addEventListener("pointerdown", unlock, { once: true, capture: true });
+  addEventListener("keydown", unlock, { once: true, capture: true });
 }
 paintSound();
 
@@ -135,13 +139,16 @@ $("btn-join-open").addEventListener("click", (e) => {
   const form = $("join-form");
   form.hidden = !form.hidden;
   e.currentTarget.setAttribute("aria-expanded", String(!form.hidden));
-  if (!form.hidden) $("code").focus();
+  if (!form.hidden) {
+    cutAll(form);
+    $("code").focus();
+  }
 });
 
 $("join-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const c = $("code").value.trim().toUpperCase();
-  if (!/^[A-Z]{4}$/.test(c)) return showStartError("Flight codes are four letters.");
+  if (!/^[A-Z]{4}$/.test(c)) return showStartError("Flight codes are four letters, like KXPD.");
   joinRoom(c, "brake");
 });
 
@@ -150,7 +157,7 @@ async function joinRoom(c, wantSeat) {
   showStartError("");
   try {
     const res = await fetch(`/api/room/${c}`);
-    if (!res.ok) return showStartError(`There's no flight called ${c} right now. Check the code on the other device.`);
+    if (!res.ok) return showStartError(`There's no flight called ${c} right now. Check the code on the other screen.`);
   } catch {
     return showStartError("Couldn't reach the server. Check your connection and try again.");
   }
@@ -162,34 +169,52 @@ if (params.get("room")) {
   const c = params.get("room").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4);
   const asSeat = params.get("seat") === "spectator" ? "spectator" : "brake";
   $("actions-new").hidden = true;
-  $("solo-help").hidden = true;
   $("actions-invited").hidden = false;
+  $("minor-links").hidden = true;
   $("invited-line").textContent = asSeat === "brake"
-    ? `You've been handed the brake for flight ${c}.`
+    ? "Someone's handed you the brake. Hold it to slow the sleigh down for a soft landing."
     : `You're invited to watch flight ${c}.`;
-  $("btn-take-brake").addEventListener("click", () => joinRoom(c, "brake"));
+  $("invited-code").textContent = `Flight ${c}`;
+  if (asSeat === "spectator") $("btn-take-brake").querySelector(".ticket-main").textContent = "Watch the flight";
+  $("btn-take-brake").addEventListener("click", () => joinRoom(c, asSeat));
   $("btn-watch").addEventListener("click", () => joinRoom(c, "spectator"));
+  if (asSeat === "spectator") $("btn-watch").hidden = true;
 }
 
+// board: top five pairs, or solo flights
+let boardData = { pairs: [], solo: [] };
+let boardTab = "pairs";
 async function loadBoard() {
   try {
-    const { board } = await (await fetch("/api/board")).json();
-    const list = $("board-list");
-    list.replaceChildren(...board.map((b) => {
-      const li = document.createElement("li");
-      const names = document.createElement("span");
-      names.className = "crew-names";
-      names.textContent = joinNames(b.crew);
-      const score = document.createElement("span");
-      score.className = "score";
-      score.textContent = `${b.clean} clean, ${b.time.toFixed(1)} s`;
-      li.append(names, score);
-      return li;
-    }));
-    $("board-empty").hidden = board.length > 0;
-  } catch {
-    $("board-empty").hidden = false;
-  }
+    const data = await (await fetch("/api/board")).json();
+    boardData = { pairs: data.pairs ?? [], solo: data.solo ?? [] };
+  } catch { /* keep what we had */ }
+  paintBoard();
+}
+function paintBoard() {
+  const rows = boardData[boardTab] ?? [];
+  $("board-title").textContent = boardTab === "pairs" ? "Tonight's best pairs" : "Tonight's solo flights";
+  for (const b of document.querySelectorAll(".board-tab")) b.setAttribute("aria-pressed", String(b.dataset.board === boardTab));
+  $("board-list").replaceChildren(...rows.slice(0, 5).map((b) => {
+    const li = document.createElement("li");
+    const names = document.createElement("span");
+    names.className = "crew-names";
+    names.textContent = joinNames(b.crew.filter((n) => n !== "Autopilot"));
+    const score = document.createElement("span");
+    score.className = "score";
+    score.textContent = (b.score ?? b.clean * 200).toLocaleString("en-GB");
+    li.append(names, score);
+    li.title = `${b.clean} clean, ${b.time.toFixed(1)} s`;
+    return li;
+  }));
+  $("board-empty").textContent = boardTab === "pairs" ? "No pairs yet tonight. Yours could be the first." : "No solo flights yet tonight.";
+  $("board-empty").hidden = rows.length > 0;
+}
+for (const b of document.querySelectorAll(".board-tab")) {
+  b.addEventListener("click", () => {
+    boardTab = b.dataset.board;
+    paintBoard();
+  });
 }
 loadBoard();
 
@@ -210,6 +235,8 @@ link.addEventListener("welcome", ({ detail: m }) => {
     scene.camX = 0;
     pending.length = 0;
     lastSnap = null;
+    landedThisFlight = 0;
+    endFlightUI();
     buildTags();
   }
   if (view !== "flight") {
@@ -221,12 +248,12 @@ link.addEventListener("welcome", ({ detail: m }) => {
   const invite = `${location.origin}/?room=${code}&seat=brake`;
   drawQR($("qr"), invite);
   $("invite").dataset.link = invite;
-  setInvite(!(coarse || innerWidth < 760));
   controls.setSeat(seat);
   paintSeat();
   hideBanner();
-  if ($("receipt").open && !m.receipt) $("receipt").close();
-  if (m.receipt) showReceipt(m.receipt, false);
+  if (m.restored) moment("New server, same sleigh. Carry on.");
+  if (!m.receipt && $("receipt").open) $("receipt").close();
+  if (m.receipt) showReceipt(m.receipt, { readOnly: false, speed: 0 });
 });
 
 link.addEventListener("seat", ({ detail: m }) => {
@@ -242,35 +269,43 @@ link.addEventListener("s", ({ detail: s }) => {
   lastSnap = s;
 });
 
-link.addEventListener("deck", ({ detail: d }) => {
-  $("deck-hz").textContent = `${d.hz.toFixed(1)} Hz`;
-  $("deck-crew").textContent = String(d.crew);
-  $("deck-up").textContent = clockText(d.up);
-  $("deck-flights").textContent = String(d.flights);
-  deckUpAt = { up: d.up, at: performance.now() };
-});
+let deck = null;
 let deckUpAt = null;
-setInterval(() => {
-  if (deckUpAt) $("deck-up").textContent = clockText(deckUpAt.up + Math.floor((performance.now() - deckUpAt.at) / 1000));
-}, 1000);
+link.addEventListener("deck", ({ detail: d }) => {
+  deck = d;
+  deckUpAt = { up: d.up, at: performance.now() };
+  paintDeck();
+});
+setInterval(() => deckUpAt && paintDeck(), 1000);
+function paintDeck() {
+  if (!deck) return;
+  const up = deckUpAt.up + Math.floor((performance.now() - deckUpAt.at) / 1000);
+  $("deck-hz").textContent = `${deck.hz.toFixed(1)} Hz`;
+  $("deck-inst").textContent = deck.inst ?? "-";
+  $("deck-up").textContent = clockText(up);
+  $("deck-flights").textContent = String(deck.flights);
+  $("how-hz").textContent = `${deck.hz.toFixed(1)} Hz`;
+  $("how-inst").textContent = `${deck.inst ?? "-"}, up ${clockText(up)}`;
+  $("how-restored").textContent = String(deck.restored ?? 0);
+}
 
 link.addEventListener("ping", ({ detail: p }) => {
   $("deck-ping").textContent = `${Math.round(p)} ms`;
+  $("how-ping").textContent = `${Math.round(p)} ms`;
 });
 
+let pendingReceipt = null;
 link.addEventListener("receipt", ({ detail: m }) => {
+  pendingReceipt = m.receipt;
   lastReceipt = m.receipt;
-  setTimeout(() => showReceipt(m.receipt, false), reducedMotion ? 300 : 1500);
+  // the end event normally plays first; if it doesn't, start the ending anyway
+  setTimeout(() => { if (!ending && pendingReceipt) startEnding(m.receipt.reason); }, 1500);
+  tryReceipt();
 });
 
 link.addEventListener("gone", () => {
-  if (view === "flight") {
-    $("gone-title").textContent = "That flight has gone";
-    $("gone-text").textContent = "The server instance that held this sleigh was replaced, and the sleigh went with it. Rooms only live in that one process's memory.";
-    openDialog($("gone"));
-  } else {
-    showStartError("That flight has already ended, or the code is wrong.");
-  }
+  if (view === "flight") openDialog($("gone"));
+  else showStartError("That flight has already ended, or the code is wrong.");
 });
 
 link.addEventListener("error", ({ detail: m }) => {
@@ -282,8 +317,8 @@ link.addEventListener("status", ({ detail: st }) => {
   if (st.state === "open") {
     hideBanner();
   } else if (st.state === "reconnecting") {
-    if (view === "flight") showBanner(st.code === 1012 ? "The server is restarting. Reconnecting to the sleigh…" : "Lost the connection. Reconnecting to the sleigh…");
-    else if (!code) showStartError("Couldn't reach the server. Trying again…");
+    if (view === "flight") showBanner(st.code === 1012 ? "The server is swapping instances. Reconnecting to your sleigh." : "Lost the connection. Reconnecting to your sleigh.");
+    else if (!code) showStartError("Couldn't reach the server. Trying again.");
   } else if (st.state === "lost") {
     if (view === "flight") showBanner("Can't reach the sleigh.", "Try again", () => link.retry());
     else showStartError("Couldn't reach the server. Check your connection and try again.");
@@ -299,81 +334,113 @@ function buildTags() {
   tagsEl.replaceChildren(...world.deliveries.map((i, k) => {
     const li = document.createElement("li");
     li.className = "tag";
-    li.style.setProperty("--tilt", `${(k - 1) * 1.2}deg`);
-    const strong = document.createElement("strong");
+    li.style.setProperty("--tilt", `${(k - 1) * 1.4 + (k === 2 ? -0.4 : 0)}deg`);
     const [no, num, ...street] = world.houses[i].name.split(" ");
-    const a = document.createElement("span");
-    a.textContent = `${no} ${num}`;
-    const b = document.createElement("span");
-    b.className = "street";
-    b.textContent = ` ${street.join(" ")}`;
-    strong.append(a, b);
+    const top = document.createElement("span");
+    top.className = "tag-no";
+    top.append(`${no} ${num}`);
     const st = document.createElement("span");
-    st.className = "state";
-    li.append(strong, st);
+    st.className = "tag-street";
+    st.textContent = ` ${street.join(" ")}`;
+    top.append(st);
+    const state = document.createElement("span");
+    state.className = "tag-state";
+    const stamp = document.createElement("span");
+    stamp.className = "tag-stamp";
+    li.append(top, state, stamp);
     return li;
   }));
 }
 
+const TOUCH_STAMP = { feather: "Feather", firm: "Firm", thud: "Thud", missed: "Missed" };
 let hudKey = "";
 function paintHud(s) {
   const target = nextTarget(world, s);
-  const key = JSON.stringify([s.dl, s.seats, s.hold, s.ap, seat, target, s.ph, Math.floor(s.t)]);
+  const key = JSON.stringify([s.dl, s.tg, s.seats, s.hold, s.ap, seat, target, s.ph, Math.floor(s.t)]);
   if (key === hudKey) return;
   hudKey = key;
-  // tags
   [...tagsEl.children].forEach((li, k) => {
     const d = s.dl[k];
     const i = world.deliveries[k];
     const state = d ?? (i === target ? "next" : "waiting");
+    const shop = scene.shopName(i) ?? "";
     li.dataset.state = state;
-    li.querySelector(".state").textContent = { next: "Next stop", waiting: "Later", clean: "Clean landing", bumpy: "Bumpy landing", missed: "Missed" }[state];
+    li.querySelector(".tag-state").textContent = state === "next" ? `Next: ${shop}` : shop;
+    const touch = s.tg?.[k] ?? (d === "missed" ? "missed" : d ? (d === "clean" ? "firm" : "thud") : null);
+    const stampEl = li.querySelector(".tag-stamp");
+    const text = touch ? TOUCH_STAMP[touch] ?? "" : "";
+    if (stampEl.textContent !== text) {
+      stampEl.textContent = text;
+      li.classList.toggle("stamped", !!text);
+    }
+    if (touch) li.dataset.touch = touch;
+    else delete li.dataset.touch;
   });
-  $("clock").textContent = `${clockText(s.t)} of ${clockText(FLIGHT_LIMIT)}`;
-  // crew
-  const you = (n, mine) => (mine ? `${n} (you)` : n);
-  $("crew-reins").textContent = s.seats.reins ? you(s.seats.reins, seat === "reins") : "Free";
-  const brakeText = document.createElement("span");
-  if (s.seats.brake) brakeText.textContent = you(s.seats.brake, seat === "brake");
-  else {
-    brakeText.textContent = "Autopilot is on the brake";
-    brakeText.className = "auto";
-  }
-  $("crew-brake").replaceChildren(brakeText);
-  const w = s.seats.watching;
-  $("crew-watching").hidden = !w;
-  $("crew-watching").textContent = w === 1 ? "1 screen watching" : `${w} screens watching`;
-  paintCrewActions(s);
+  const clock = $("clock");
+  clock.replaceChildren(clockText(s.t), " ");
+  const of = document.createElement("small");
+  of.textContent = `of ${clockText(FLIGHT_LIMIT)}`;
+  clock.append(of);
+  paintCrew(s);
+  paintInvite(s);
   // countdown
   const cd = $("countdown");
   if (s.ph === "countdown" && s.cd > 0) {
     cd.hidden = false;
-    const n = Math.ceil(s.cd);
-    cd.replaceChildren(String(n));
-    const hint = document.createElement("small");
-    hint.textContent = seat === "reins"
-      ? (coarse ? "Drag the handle up to climb, down to dive" : "W to climb, S to dive")
-      : seat === "brake" ? (coarse ? "Press the pedal to slow and drop" : "Hold Space to slow and drop") : "Here they go";
-    cd.append(hint);
-  } else cd.hidden = true;
-  // paused for a pilot
+    const n = String(Math.ceil(s.cd));
+    if (cd.dataset.n !== n) {
+      cd.dataset.n = n;
+      const num = document.createElement("span");
+      num.className = "countdown-n";
+      num.textContent = n;
+      const hint = document.createElement("span");
+      hint.className = "countdown-hint";
+      hint.textContent = seat === "reins"
+        ? (coarse ? "Drag the grip up to climb, down to dive" : "W to climb, S to dive")
+        : seat === "brake" ? (coarse ? "Hold the lever to slow down and drop" : "Hold Space to slow down and drop") : "Here they go";
+      cd.replaceChildren(num, hint);
+    }
+  } else {
+    cd.hidden = true;
+    cd.dataset.n = "";
+  }
   if (s.hold === "reins") {
     showBanner("The reins are free, so the sleigh is waiting in the air.", seat !== "reins" ? "Take the reins" : null, () => link.send({ type: "seat", seat: "reins" }));
-  } else if ($("banner").dataset.kind === "hold") hideBanner();
-  if (s.hold === "reins") $("banner").dataset.kind = "hold";
+    banner.dataset.kind = "hold";
+  } else if (banner.dataset.kind === "hold") hideBanner();
   controls.setEnabled(s.ph === "flying" || s.ph === "unloading");
 }
 
-function paintCrewActions(s) {
-  const box = $("crew-actions");
+function paintCrew(s) {
+  const strip = $("crew-text");
+  const part = (name, mine, fallback, cls) => {
+    const el = document.createElement(mine ? "b" : "span");
+    el.textContent = name ?? fallback;
+    if (!name && cls) el.className = cls;
+    return el;
+  };
+  strip.replaceChildren(
+    part(s.seats.reins, seat === "reins", "Nobody"), " on reins · ",
+    part(s.seats.brake, seat === "brake", "Autopilot", "auto"), " on brake",
+  );
+  $("crew-strip").setAttribute("aria-label", `Crew: ${s.seats.reins ?? "nobody"} on the reins${seat === "reins" ? " (you)" : ""}, ${s.seats.brake ?? "autopilot"} on the brake${seat === "brake" ? " (you)" : ""}. Open for seats and settings.`);
+  scene.setCrew({ reins: s.seats.reins, brake: s.seats.brake, me: seat });
+  const w = s.seats.watching;
+  $("crew-watching").hidden = !w;
+  $("crew-watching").textContent = w === 1 ? "1 screen watching" : `${w} screens watching`;
+  // seat actions live in the drawer, well away from the brake lever
   const btns = [];
-  const add = (label, to) => {
+  const spect = [];
+  const add = (label, to, list = btns) => {
     const b = document.createElement("button");
     b.type = "button";
-    b.className = "pill small";
+    b.className = "stamp-btn small";
     b.textContent = label;
-    b.addEventListener("click", () => link.send({ type: "seat", seat: to }));
-    btns.push(b);
+    b.addEventListener("click", () => {
+      link.send({ type: "seat", seat: to });
+      setDrawer(false);
+    });
+    list.push(b);
   };
   if (seat === "reins" && s.seats.brake) add("Swap seats", "brake");
   if (seat === "brake") {
@@ -381,20 +448,67 @@ function paintCrewActions(s) {
     add("Give the brake back", "spectator");
   }
   if (seat === "spectator") {
-    if (!s.seats.brake) add("Take the brake", "brake");
-    if (!s.seats.reins) add("Take the reins", "reins");
+    if (!s.seats.brake) { add("Take the brake", "brake"); add("Take the brake", "brake", spect); }
+    if (!s.seats.reins) { add("Take the reins", "reins"); add("Take the reins", "reins", spect); }
   }
-  box.replaceChildren(...btns);
+  const sig = btns.map((b) => b.textContent).join("|") + "/" + spect.map((b) => b.textContent).join("|");
+  if ($("crew-actions").dataset.sig !== sig) {
+    $("crew-actions").dataset.sig = sig;
+    $("crew-actions").replaceChildren(...btns);
+    $("spectate-actions").replaceChildren(...spect);
+    cutAll($("hud"));
+  }
 }
+
+// the drawer behind the crew strip
+const drawer = $("drawer");
+function setDrawer(open) {
+  drawer.hidden = !open;
+  $("crew-strip").setAttribute("aria-expanded", String(open));
+  if (open) cutAll(drawer);
+}
+$("crew-strip").addEventListener("click", () => setDrawer(drawer.hidden));
+addEventListener("pointerdown", (e) => {
+  if (!drawer.hidden && !e.target.closest("#crew")) setDrawer(false);
+});
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !drawer.hidden) {
+    setDrawer(false);
+    $("crew-strip").focus();
+  }
+});
+
+// invite: open while a seat is free, folds to a small tag once both are filled
+let inviteAuto = null;
+let inviteUser = null;
+function paintInvite(s) {
+  const auto = !(s.seats.reins && s.seats.brake);
+  if (auto !== inviteAuto) {
+    inviteAuto = auto;
+    inviteUser = null;
+  }
+  setInvite(inviteUser ?? auto);
+}
+function setInvite(open) {
+  const inv = $("invite");
+  $("invite-toggle").setAttribute("aria-expanded", String(open));
+  $("invite-body").hidden = !open;
+  inv.toggleAttribute("data-collapsed", !open);
+  $("invite-title").textContent = open ? "Hand someone the brake" : "Invite";
+  if (open) cutAll(inv);
+}
+$("invite-toggle").addEventListener("click", () => {
+  inviteUser = $("invite-body").hidden;
+  setInvite(inviteUser);
+});
 
 function paintSeat() {
   $("reins-control").hidden = seat !== "reins";
   $("brake-control").hidden = seat !== "brake";
   $("spectate-control").hidden = seat !== "spectator";
   $("control").dataset.seat = seat;
-  $("reins-control").querySelector(".key-hint").textContent = coarse ? "Drag up to climb, down to dive" : "W and S, or the arrow keys";
-  $("brake-control").querySelector(".key-hint").textContent = coarse ? "Press and hold" : "Hold Space";
   hudKey = "";
+  $("crew-actions").dataset.sig = "";
   if (lastSnap) paintHud(lastSnap);
 }
 
@@ -416,12 +530,16 @@ function showBanner(text, actionLabel, action) {
   if (actionLabel) {
     const b = document.createElement("button");
     b.type = "button";
-    b.className = "pill primary";
-    b.textContent = actionLabel;
+    b.className = "ticket small";
+    const span = document.createElement("span");
+    span.className = "ticket-main";
+    span.textContent = actionLabel;
+    b.append(span);
     b.addEventListener("click", action);
     banner.append(b);
   }
   banner.hidden = false;
+  cutAll(banner);
 }
 function hideBanner() {
   banner.hidden = true;
@@ -436,86 +554,152 @@ function moment(text) {
   momentEl.classList.add("show");
   announce(text);
 }
-const announcer = $("announce");
 function announce(text) {
-  announcer.textContent = text;
+  $("announce").textContent = text;
 }
 
-// invite card
-function setInvite(open) {
-  $("invite-toggle").setAttribute("aria-expanded", String(open));
-  $("invite-body").hidden = !open;
-}
-$("invite-toggle").addEventListener("click", () => setInvite($("invite-body").hidden));
+// telemetry: backtick shows the deck, ? opens How it works
+addEventListener("keydown", (e) => {
+  if (e.target.closest?.("input, textarea") || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.code === "Backquote") {
+    $("deck").hidden = !$("deck").hidden;
+    if (!$("deck").hidden) cutAll($("deck"));
+  } else if (e.key === "?" && !document.querySelector("dialog[open]")) {
+    openDialog($("how"));
+  }
+});
 
 // ---------- copy buttons ----------
 
 const timers = new WeakMap();
-async function copyText(button, text) {
+function tipFor(button, text) {
   const tip = button.nextElementSibling;
-  let ok = true;
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    ok = false;
-  }
   clearTimeout(timers.get(button));
   tip.textContent = "";
-  requestAnimationFrame(() => (tip.textContent = ok ? "Copied" : "Copy failed"));
+  requestAnimationFrame(() => (tip.textContent = text));
   timers.set(button, setTimeout(() => (tip.textContent = ""), 2000));
 }
-$("btn-copy-invite").addEventListener("click", (e) => copyText(e.currentTarget, $("invite").dataset.link));
-$("btn-copy-receipt").addEventListener("click", (e) => lastReceipt && copyText(e.currentTarget, `${location.origin}/?receipt=${lastReceipt.id}`));
-
-// ---------- receipt ----------
-
-function showReceipt(r, readOnly) {
-  lastReceipt = r;
-  readOnlyReceipt = readOnly;
-  const body = $("slip-body");
-  body.replaceChildren();
-  const el = (tag, cls, text) => {
-    const e = document.createElement(tag);
-    if (cls) e.className = cls;
-    if (text != null) e.textContent = text;
-    return e;
-  };
-  const when = new Date(r.ts);
-  body.append(el("p", "meta", `${r.reason === "done" ? "All gifts delivered" : "Out of time"}, ${when.toLocaleDateString(undefined, { day: "numeric", month: "long" })} at ${when.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`));
-  const ul = el("ul");
-  for (const d of r.deliveries) {
-    const li = el("li");
-    const row = el("div", "row");
-    row.append(el("span", "house", d.house));
-    const q = el("span", "outcome", { clean: "Clean", bumpy: "Bumpy", missed: "Missed" }[d.outcome] ?? d.outcome);
-    q.dataset.q = d.outcome;
-    row.append(q);
-    li.append(row, el("p", "line", d.line));
-    ul.append(li);
+async function copyText(button, text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    tipFor(button, "Copied");
+  } catch {
+    tipFor(button, "Copy failed");
   }
-  body.append(ul, el("hr"));
-  const tot = el("div", "row total");
-  tot.append(el("span", null, "Flight time"), el("span", null, `${r.time.toFixed(1)} s`));
-  const bo = el("div", "row");
-  bo.append(el("span", null, "Bounces"), el("span", null, String(r.bounces)));
-  body.append(tot, bo, el("hr"));
-  const crew = r.crew.map((c) => `${c.name} on the ${c.seat}`);
-  body.append(el("p", "crewline", `Crew: ${joinNames(crew)}.`));
-  body.append(el("p", "line", r.teamwork.line));
+}
+$("btn-copy-invite").addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  const url = $("invite").dataset.link;
+  if (coarse && navigator.share) {
+    try {
+      await navigator.share({ title: "Take the brake", text: "Hold the brake on my sleigh.", url });
+      return;
+    } catch { /* fall through to copy */ }
+  }
+  copyText(btn, url);
+});
+$("btn-copy-receipt").addEventListener("click", (e) => lastReceipt && copyText(e.currentTarget, `${location.origin}/?receipt=${lastReceipt.id}`));
+$("btn-save-receipt").addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  if (!lastReceipt) return;
+  const blob = await receiptPicture(lastReceipt);
+  if (!blob) return tipFor(btn, "Couldn't draw it");
+  const file = new File([blob], `sleighwrights-${lastReceipt.id}.png`, { type: "image/png" });
+  if (coarse && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: "Our landing receipt" });
+      return;
+    } catch { /* fall back to a download */ }
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(file);
+  a.download = file.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  tipFor(btn, "Saved");
+});
+
+// ---------- the ending and the receipt ----------
+
+let ending = null;
+let printing = null;
+function startEnding(reason) {
+  if (ending) return;
+  ending = { reason, ready: performance.now() + (reason === "done" ? (reducedMotion ? 700 : 2500) : 1000) };
+  stage.dataset.ending = "";
+  scene.hint = null;
+  scene.quiet = true;
+  setDrawer(false);
+  if (reason === "done") {
+    scene.celebrate(() => audio.pop());
+    buzz([20, 60, 20, 60, 20]);
+  }
+  setTimeout(tryReceipt, ending.ready - performance.now() + 10);
+}
+function tryReceipt() {
+  if (!pendingReceipt || !ending || performance.now() < ending.ready) return;
+  const r = pendingReceipt;
+  pendingReceipt = null;
+  showReceipt(r, { readOnly: false, speed: reducedMotion ? 0 : 85 });
+}
+function endFlightUI() {
+  ending = null;
+  pendingReceipt = null;
+  delete stage.dataset.ending;
+  scene.quiet = false;
+  printing?.cancel();
+  if ($("receipt").open) $("receipt").close();
+}
+
+function showReceipt(r, { readOnly, speed }) {
+  lastReceipt = r;
+  const dlg = $("receipt");
   $("btn-again").hidden = readOnly;
   $("btn-own").hidden = !readOnly;
-  openDialog($("receipt"));
-  if (readOnly) $("btn-own").focus();
-  else loadBoard();
+  const keys = dlg.querySelector(".printer-keys");
+  keys.toggleAttribute("data-busy", speed > 0);
+  openDialog(dlg);
+  cutAll(dlg);
+  printing?.cancel();
+  const led = $("printer-led");
+  led.toggleAttribute("data-on", true);
+  const printer = dlg.querySelector(".printer");
+  printing = printReceipt(r, $("slip-body"), {
+    stampEl: $("stamp"), wordEl: $("stamp-word"), noteEl: $("stamp-note"),
+    paper: $("slip"), scroller: dlg, speed,
+    onLine: () => {
+      audio.printerLine();
+      printer.classList.remove("buzz");
+      void printer.offsetWidth;
+      printer.classList.add("buzz");
+    },
+    onStamp: (grade) => {
+      if (speed > 0) {
+        audio.stamp();
+        buzz(40);
+      }
+      led.toggleAttribute("data-on", false);
+      dlg.scrollTop = dlg.scrollHeight;
+      keys.toggleAttribute("data-busy", false);
+      announce(`Receipt printed. ${grade.stamp}. ${grade.note}`);
+      (readOnly ? $("btn-own") : $("btn-again")).focus({ preventScroll: true });
+    },
+  });
+  if (!readOnly) loadBoard();
 }
 
 $("btn-again").addEventListener("click", () => {
   link.send({ type: "again" });
-  $("receipt").close();
+});
+$("receipt").addEventListener("close", () => {
+  if (view === "flight" && ending && !$("btn-again").hidden) {
+    showBanner("That flight is over.", "Fly again", () => link.send({ type: "again" }));
+  }
 });
 
 function openDialog(d) {
   if (!d.open) d.showModal();
+  cutAll(d);
 }
 
 $("btn-new-flight").addEventListener("click", () => {
@@ -530,7 +714,7 @@ if (params.get("receipt")) {
   fetch(`/api/receipt/${id}`).then(async (res) => {
     if (!res.ok) throw new Error();
     const { receipt } = await res.json();
-    showReceipt(receipt, true);
+    showReceipt(receipt, { readOnly: true, speed: reducedMotion ? 0 : 40 });
   }).catch(() => showStartError("That receipt couldn't be found. It may be from a flight that was never saved."));
 }
 
@@ -541,8 +725,10 @@ if (!("commandForElement" in HTMLButtonElement.prototype)) {
     const b = e.target.closest("button[commandfor]");
     if (!b) return;
     const d = document.getElementById(b.getAttribute("commandfor"));
-    if (d && b.getAttribute("command") === "show-modal") d.showModal();
+    if (d && b.getAttribute("command") === "show-modal") openDialog(d);
   });
+} else {
+  $("how").addEventListener("toggle", () => cutAll($("how")));
 }
 if (!("closedBy" in HTMLDialogElement.prototype)) {
   const how = $("how");
@@ -567,8 +753,15 @@ function frame(now) {
     }
   }
   const local = seat === "reins" ? { r: controls.r } : seat === "brake" ? { b: controls.b } : {};
+  // first approach: a small paper hint by the sleigh, gone after the first roof
+  scene.hint = !coarse && snap && snap.ph === "flying" && landedThisFlight === 0 && snap.t < 14 && !ending
+    ? seat === "reins" ? "W / S or arrows" : seat === "brake" ? "Hold Space to brake" : null
+    : null;
   scene.frame(now, snap, local);
-  audio.setMotion(!!snap && snap.ph === "flying", snap ? Math.abs(snap.vx) / 175 : 0);
+  const flying = !!snap && snap.ph === "flying" && !ending;
+  audio.setMotion(flying, snap ? Math.abs(snap.vx) / 175 : 0);
+  audio.setScrape(flying ? (local.b ?? snap.b) : 0);
+  audio.setWind(flying && (windOn.gust || windOn.updraft) ? 1 : 0);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
@@ -577,22 +770,41 @@ function handleEvent(e, snap) {
   scene.event(e, snap);
   switch (e.e) {
     case "land": {
-      audio.thump(e.q === "clean" ? 0.8 : 1.2);
+      landedThisFlight++;
+      const touch = e.touch ?? (e.q === "clean" ? "firm" : "thud");
+      if (touch === "thud") {
+        audio.bonk();
+        buzz([60, 40, 80]);
+      } else {
+        audio.thump(touch === "feather" ? 0.5 : 0.8);
+        audio.chime(touch === "feather" ? (e.chimney ? 4 : 3) : 2);
+        buzz(touch === "feather" ? 12 : 25);
+      }
       const h = world.houses[e.h];
-      announce(`${e.q === "clean" ? "Clean landing" : "Bumpy landing"} at ${h.name}. ${e.line}.`);
+      announce(`${touch === "feather" ? "Feather-soft" : touch === "firm" ? "Firm" : "Thud"} landing at ${h.name}${e.chimney ? ", straight down the chimney" : ""}. ${e.pts != null ? `${e.pts} points. ` : ""}${e.line}.`);
+      windOn = { gust: false, updraft: false };
       break;
     }
     case "bounce":
-      audio.crunch();
-      break;
     case "ground":
       audio.crunch();
+      buzz(30);
       break;
     case "go":
+      audio.jingle();
       moment("Off you go");
       break;
+    case "takeoff":
+      audio.jingle();
+      break;
+    case "gust":
+      windOn.gust = e.on;
+      break;
+    case "updraft":
+      windOn.updraft = e.on;
+      break;
     case "brake-taken":
-      moment(`Brake taken by ${e.name}`);
+      moment(`${e.name} has the brake`);
       break;
     case "reins-taken":
       moment(`${e.name} has the reins`);
@@ -603,8 +815,14 @@ function handleEvent(e, snap) {
     case "swap":
       moment(`${e.a} and ${e.b} swapped seats`);
       break;
+    case "restored":
+      moment("New server, same sleigh. Carry on.");
+      break;
     case "join":
       if (e.seat === "spectator") announce(`${e.name} is watching`);
+      break;
+    case "end":
+      startEnding(e.reason);
       break;
   }
 }

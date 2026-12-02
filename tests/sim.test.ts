@@ -109,12 +109,13 @@ test("unloading pauses 1.2 s, then the sleigh takes off for the next stop", () =
   assert.ok(Math.abs(ticks * DT - UNLOAD_TIME) <= DT * 1.5, `unloaded in ${ticks * DT}s`);
 });
 
-test("autopilot brake + a calm scripted reins player finishes a flight inside 75 s", () => {
+test("autopilot brake + a calm scripted reins player finishes a flight inside 60 s", () => {
   for (let seed = 1; seed <= 25; seed++) {
     const w = makeWorld(seed);
     const s = initialState(w);
     while (s.phase !== "ended") step(s, w, { r: simpleReins(s, w), b: autopilotBrake(s, w) });
     assert.equal(s.endReason, "done", `seed ${seed} ran out of time`);
+    assert.ok(s.t < 60, `seed ${seed} took ${s.t.toFixed(1)} s`);
     assert.ok(s.t < FLIGHT_LIMIT);
     assert.ok(s.deliveries.every((d) => d.outcome === "clean" || d.outcome === "bumpy"), `seed ${seed}`);
   }
@@ -167,8 +168,8 @@ test("determinism: same seed and inputs give identical flights", () => {
   assert.notEqual(makeWorld(1).houses.map((h) => h.name).join(), makeWorld(2).houses.map((h) => h.name).join());
 });
 
-test("condition lines: about thirty, each gift has four outcomes", () => {
-  const lines = GIFTS.flatMap((g) => [g.clean, g.rattled, g.bumpy]);
+test("condition lines: about forty, each gift has five outcomes", () => {
+  const lines = GIFTS.flatMap((g) => [g.clean, g.rattled, g.bumpy, g.feather]);
   assert.ok(lines.length >= 30);
   assert.equal(new Set(lines).size, lines.length, "no duplicate lines");
 });
