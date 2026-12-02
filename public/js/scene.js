@@ -1539,6 +1539,11 @@ export class Scene {
       ctx.globalAlpha = clamp(a, 0, 1);
       ctx.fillStyle = C.shadow;
       ctx.fillText(w.text, 2, 4);
+      // an ink edge so the words still read when they drift over the moon
+      ctx.lineJoin = "round";
+      ctx.lineWidth = Math.max(3, size * 0.16);
+      ctx.strokeStyle = "#1C2A47";
+      ctx.strokeText(w.text, 0, 0);
       ctx.fillStyle = w.kind === "pts" ? C.window : w.kind === "thud" ? "#FFB3A6" : C.snow;
       ctx.fillText(w.text, 0, 0);
       ctx.restore();

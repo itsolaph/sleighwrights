@@ -478,11 +478,13 @@ addEventListener("keydown", (e) => {
   }
 });
 
-// invite: open while a seat is free, folds to a small tag once both are filled
+// invite: open while a seat is free, folds to a small tag once both are filled.
+// On a phone it also folds once the sleigh is flying, so it never hides the roofs.
 let inviteAuto = null;
 let inviteUser = null;
+const narrow = matchMedia("(max-width: 760px)");
 function paintInvite(s) {
-  const auto = !(s.seats.reins && s.seats.brake);
+  const auto = !(s.seats.reins && s.seats.brake) && !(narrow.matches && s.ph === "flying");
   if (auto !== inviteAuto) {
     inviteAuto = auto;
     inviteUser = null;
@@ -758,6 +760,7 @@ function frame(now) {
     ? seat === "reins" ? "W / S or arrows" : seat === "brake" ? "Hold Space to brake" : null
     : null;
   scene.frame(now, snap, local);
+  if (seat === "brake" && snap) paintGauge(snap);
   const flying = !!snap && snap.ph === "flying" && !ending;
   audio.setMotion(flying, snap ? Math.abs(snap.vx) / 175 : 0);
   audio.setScrape(flying ? (local.b ?? snap.b) : 0);
@@ -765,6 +768,40 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+// brake instruments: distance to the next roof and landing speed
+const gauge = $("gauge");
+const approach = gauge.querySelector(".approach");
+const speedo = gauge.querySelector(".speedo");
+new ResizeObserver(() => {
+  approach.style.setProperty("--track", `${Math.max(0, approach.clientWidth - 8 - 30 - 34)}px`);
+  speedo.style.setProperty("--speedo-w", `${speedo.clientWidth}px`);
+}).observe(gauge);
+const gaugeLast = { pos: -1, needle: -1, zone: "", text: "" };
+function paintGauge(s) {
+  const target = nextTarget(world, s);
+  let pos = 1;
+  let text = "All delivered";
+  if (target != null) {
+    const p = world.houses[target].patch;
+    const dist = ((p.x0 + p.x1) / 2 - s.x) * s.d;
+    pos = Math.min(1, Math.max(0, 1 - dist / 900));
+    text = s.ph === "unloading" ? "Unloading the gift" : s.ph === "countdown" ? "Next roof" : dist > 40 ? `Next roof in ${Math.round(dist / 10)} m` : "Over the roof now";
+  }
+  let zone = "idle";
+  let needle = 0;
+  if (s.ph === "flying") {
+    const bad = Math.max(Math.abs(s.vx) / 100, Math.max(0, -s.vy) / 90);
+    needle = Math.min(1, bad / 2);
+    zone = bad < 0.6 ? "feather" : bad < 1 ? "safe" : "fast";
+  }
+  pos = Math.round(pos * 200) / 200;
+  needle = Math.round(needle * 200) / 200;
+  if (pos !== gaugeLast.pos) approach.style.setProperty("--pos", String((gaugeLast.pos = pos)));
+  if (needle !== gaugeLast.needle) speedo.style.setProperty("--needle", String((gaugeLast.needle = needle)));
+  if (zone !== gaugeLast.zone) gauge.dataset.zone = gaugeLast.zone = zone;
+  if (text !== gaugeLast.text) $("approach-text").textContent = gaugeLast.text = text;
+}
 
 function handleEvent(e, snap) {
   scene.event(e, snap);

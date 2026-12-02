@@ -165,6 +165,19 @@
         </div>
 
         <div class="brake-control" id="brake-control" hidden>
+          <div class="gauge" id="gauge" data-zone="idle" aria-hidden="true">
+            <div class="approach">
+              <span class="approach-text" id="approach-text">Next roof</span>
+              <svg class="approach-house" viewBox="0 0 24 22"><path d="M2 21 V9 L12 2 L22 9 V21 Z"/><rect x="9" y="13" width="6" height="8"/></svg>
+              <span class="approach-sleigh" id="approach-sleigh"><svg viewBox="0 0 30 14"><path d="M3 2 C9 -1 20 -1 26 3 L24 9 L5 9 Z" fill="#C8102E"/><path d="M0 12 L27 12 C30 12 30 8 29 6" fill="none" stroke="#FFCF70" stroke-width="2"/></svg></span>
+            </div>
+            <div class="speedo">
+              <span class="speedo-zone" data-z="feather">Feather</span>
+              <span class="speedo-zone" data-z="safe">Safe</span>
+              <span class="speedo-zone" data-z="fast">Too fast</span>
+              <span class="speedo-needle" id="speedo-needle"></span>
+            </div>
+          </div>
           <button type="button" class="lever" id="pedal" aria-label="Brake. Press and hold.">
             <svg class="lever-art" viewBox="0 0 400 214" aria-hidden="true" focusable="false">
               <defs>

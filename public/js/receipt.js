@@ -54,7 +54,7 @@ export function receiptLines(r) {
   L.push({ cls: "center small", text: "Thank you for flying. Mind the chimneys." });
   L.push({ cls: "center small", text: `Receipt ${r.id}` });
   // room for the rubber stamp
-  for (let i = 0; i < 7; i++) L.push({ cls: "gap" });
+  for (let i = 0; i < 10; i++) L.push({ cls: "gap" });
   return L;
 }
 

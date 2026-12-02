@@ -8,10 +8,21 @@ Built for Netlify Unwrapped (week 1, holiday games) on **Netlify Server**.
 
 ## How to play
 
-- **Take the reins** starts a flight. Desktop: `W` / `S` or the arrow keys. Phone: drag the rein handle up to climb and down to dive. It springs back to the middle.
-- **The brake** slows the reindeer and lets the sleigh drop. Desktop: hold `Space`. Phone: press and hold the pedal, which builds pressure over a quarter of a second.
-- Touch down gently on a delivery roof (glowing chimney, gift tag, lanterns at both ends of the landing patch) for a clean landing. Land too fast and the gift still arrives, though in worse shape. Other roofs and chimneys bounce you, and the snow just lifts you back up.
-- A flight is three deliveries or 75 seconds. A third device joins as a spectator, which is good for a TV.
+- **Take the reins** starts a flight. Desktop: `W` / `S` or the arrow keys (a small hint under the runners shows them on the first approach). Phone: drag the leather rein grip up to climb and down to dive. It springs back to the middle, and the ropes go taut while you pull.
+- **The brake** is the other seat. Phone: the wood and brass **HOLD TO BRAKE** lever, which travels under your thumb, throws sparks off the runners on every screen, and buzzes while held. Above it are two instruments: how far it is to the next roof, and a Feather / Safe / Too fast gauge for how hard you would land right now. Desktop: hold `Space`.
+- **Landing grades.** Every touchdown on a delivery roof is graded by how fast you were coming in:
+  - **Feather**: 300 points
+  - **Firm**: 200 points
+  - **Thud**: 80 points, a bonk and a wobble
+  - **Chimney zone**: touch down in the red-lantern end of the roof, next to the chimney, for +150, and the gift goes straight down.
+  - **Streak**: Feather plus chimney is a perfect drop. Perfect drops in a row add +100, +200, +300.
+  - **Penalties and bonus**: every bounce or snow landing costs 20 points. Every second left on the clock is worth 4 points.
+- **Wind.** One stretch of each town has a tailwind gust (snow streaks sideways), and the smoke over later chimneys is an updraft that lifts you. Both show on screen before you reach them.
+- **Readability.** The target roof has a lantern strip, a bobbing arrow and a gift tag. The sleigh casts a shadow on whatever is below it, and the small dial above the sleigh swings from green through gold to red as the landing gets harder.
+- **The ending.** A flight is three deliveries or 75 seconds. Confetti goes up, then a thermal receipt prints line by line. It lists each gift, the crew's stats and the funniest line of the flight, and a stamp (FIRST CLASS, SIGNED FOR, SECOND CLASS, HANDLE WITH CARE or RETURN TO SENDER) slams down last. Share it as a link or save it as a picture.
+- Alone? The autopilot holds the brake until someone scans the QR code and takes it over mid-flight. A third device joins as a spectator, which is good for a TV.
+- Tonight's board shows the top five human pairs, with solo runs on a second tab. Scripted bots never appear on it.
+- Shortcuts: backtick (`` ` ``) shows the flight deck with live server numbers, `?` opens How it works, and the crew strip at the top opens a drawer with seat swap, sound and leave.
 
 ## How Netlify Server is used
 
@@ -21,9 +32,9 @@ The game runs on one long-lived Node.js process at `netlify/server/index.ts`, an
 - **A fixed 30 Hz tick loop.** One drift-corrected loop steps every room's simulation with `dt = 1/30` and broadcasts one snapshot string per room at 15 Hz. Every socket in the room receives the same bytes. The simulation in `sim.ts` is pure (no I/O, seeded randomness), so it is unit-tested and deterministic.
 - **WebSockets with `upgradeWebSocket`.** Each device sends only its own input (at most 20 messages a second, only when the value changes) and gets snapshots back. Clients render at 60 fps, interpolating about 100 ms behind the newest snapshots. Your own rein handle or pedal moves instantly while the sleigh obeys the server.
 - **Autopilot handover.** Until a human takes the brake seat, the server runs the autopilot brake inside the same tick. When someone joins on the brake mid-flight, the server hands it over on the next tick and tells everyone ("Brake taken by Juniper"). If they disconnect, the autopilot takes it back.
-- **Restarts are handled plainly.** `onShutdown` closes every socket with code 1012. Clients reconnect at once on 1012 (otherwise they back off 1 s, 2 s, 4 s) and rejoin their room and seat. Because rooms live in memory, a replaced instance has no rooms, so the client says so and offers a new flight.
-- **The flight deck** (bottom-left, collapsible) shows the measured server tick rate, your ping (ping/pong over the socket), crew connected, the real `process.uptime()` of the instance, and flights flown on it.
-- **Netlify Blobs** stores only two things: landing receipts (`receipts` store, shareable at `/?receipt=ID`) and tonight's board of the 10 best flights (`board` store). Every Blobs call is wrapped so the game keeps working, from memory, when Blobs isn't available.
+- **Rooms survive a new instance.** Every 2 seconds the server writes each live room (sim state, seats, crew, stats) to the `rooms` Blobs store. It writes again on `SIGTERM` and in `onShutdown`, then closes every socket with code 1012. Clients reconnect at once on 1012 (otherwise they back off 1 s, 2 s, 4 s). When a device asks a fresh instance for a room it doesn't have, `restoreRoom` reads the snapshot back, registers the room and tells everyone "New server, same sleigh. Carry on." Saves older than 15 minutes, finished flights older than two minutes, and malformed saves are refused. `tests/rooms.test.ts` saves a room mid-flight, restores it into a new registry, and checks that the rest of the flight plays out tick for tick like one that was never interrupted.
+- **The flight deck** (backtick, or the How it works sheet) shows the measured server tick rate, your ping (ping/pong over the socket), the instance id and its real `process.uptime()`, and how many flights were restored from Blobs.
+- **Netlify Blobs** holds three stores: `rooms` (the live snapshots above), `receipts` (landing receipts, shareable at `/?receipt=ID`) and `board` (tonight's best flights). Every Blobs call is wrapped so the game keeps working, from memory, when Blobs isn't available.
 
 HTTP endpoints, all under `/api/*`: `ws` (WebSocket), `health`, `town` (the start screen's street), `board`, `receipt/:id`, `room/:code`.
 
@@ -35,9 +46,9 @@ Needs Node.js 22.12 or newer (the tests and scripts use Node's built-in TypeScri
 npm install
 npm run dev            # netlify dev --offline on http://localhost:8911
 npm run typecheck      # tsc --noEmit
-npm test               # simulation tests (node:test)
+npm test               # simulation, scoring and snapshot-restore tests (node:test)
 npm run bots           # two scripted clients fly a flight through the running server
-npm run shoot          # screenshots at 1440x900 and 390x844 into shots/
+npm run shoot          # screenshots at 1440x900, 1280x800 and 390x844 into shots/ (see SHOTS.md)
 ```
 
 `scripts/bots.mjs` and `scripts/shoot.mjs` take an optional base URL, for example `node scripts/bots.mjs https://your-site.netlify.app`. The bots check that both devices receive byte-identical snapshots, that the brake handover happens, that both get the same receipt id, and that the receipt can be fetched. `shoot.mjs` uses `playwright-core` with a Chromium found under `~/.cache/ms-playwright/` (or `CHROME_PATH`, or an installed Chrome).
@@ -50,21 +61,25 @@ netlify/server/rooms.ts     rooms, seats, autopilot handover, the 30 Hz loop
 netlify/server/sim.ts       pure simulation: town, physics, landings, autopilot
 netlify/server/receipts.ts  receipts and tonight's board (Netlify Blobs)
 public/                     static client: no bundler, no framework
-  app.js                    UI and game flow
-  js/scene.js               the canvas diorama
+  app.js                    UI and game flow, the ending and receipt
+  js/scene.js               the canvas diorama: shops, sleigh, wind, confetti
+  js/paper.js               seeded cut edges for every paper surface
+  js/receipt.js             the thermal receipt: lines, printing, picture
   js/net.js                 socket, reconnect, snapshot interpolation
-  js/controls.js            keyboard, rein handle, brake pedal
-  js/audio.js               synthesized bells, thump and crunch
+  js/controls.js            keyboard, rein grip, brake lever, vibration
+  js/audio.js               synthesized bells, chime, bonk, scrape, printer, stamp
   js/qr.js                  small QR encoder for the invite link
 tests/sim.test.ts           simulation tests
+tests/score.test.ts         landing grades, chimney zone, streaks, stamps, board
+tests/rooms.test.ts         Blobs room snapshots and restore
 scripts/                    bots.mjs, shoot.mjs
 ```
 
-Everything you see is drawn procedurally on a canvas, and every sound is synthesized with WebAudio. There are no image or audio files.
+Everything you see is drawn procedurally on a canvas, and every sound is synthesized with WebAudio. There are no image or audio files. Motion respects `prefers-reduced-motion`: no shake or hit-stop, confetti drifts down instead of bursting, and the stamp lands without the slam.
 
 ## Credits
 
-- **Bricolage Grotesque** (Mathieu Triay) and **Atkinson Hyperlegible** (Braille Institute of America). Both are licensed under the SIL Open Font License 1.1 and self-hosted from the `@fontsource` packages.
+- **Bricolage Grotesque** (Mathieu Triay), **Atkinson Hyperlegible** (Braille Institute of America) and **Courier Prime** (Alan Dague-Greene, for Quote-Unquote Apps; used for the receipt). All three are licensed under the SIL Open Font License 1.1 and self-hosted as woff2 files from the `@fontsource` packages (`@fontsource/courier-prime` and friends).
 - The QR encoder in `public/js/qr.js` was written for this project (MIT) from the QR code specification. No third-party code is vendored.
 
 ## License

@@ -194,10 +194,11 @@ export class Controls {
     const top = -26;
     const slack = 26 * (1 - Math.max(0, this.r)) + 10 * Math.max(0, -this.r);
     const [a, b] = this.ropes;
-    const ax = w / 2 - Math.min(44, w * 0.18);
-    const bx = w / 2 + Math.min(44, w * 0.18);
-    const lx = w / 2 - gw / 2 - 2;
-    const rx = w / 2 + gw / 2 + 2;
+    const c = this.thumb.offsetLeft + gw / 2; // the grip may sit off-centre
+    const ax = c - Math.min(40, w * 0.18);
+    const bx = c + Math.min(40, w * 0.18);
+    const lx = c - gw / 2 - 2;
+    const rx = c + gw / 2 + 2;
     a.setAttribute("d", `M${ax} ${top} Q${(ax + lx) / 2 - slack} ${(top + cy) / 2} ${lx} ${cy}`);
     b.setAttribute("d", `M${bx} ${top} Q${(bx + rx) / 2 + slack} ${(top + cy) / 2} ${rx} ${cy}`);
   }

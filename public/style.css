@@ -519,13 +519,75 @@ button { touch-action: manipulation; }
 .footboard {
   position: absolute; right: var(--pad); bottom: var(--pad);
   display: grid; justify-items: center;
+  padding: 14px 16px 12px;
+  isolation: isolate; filter: drop-shadow(var(--lift)); rotate: -0.6deg;
 }
+.footboard::before { /* desktop: a dark card plate, so the control never sits on a building */
+  content: ""; position: absolute; inset: 0; z-index: -1;
+  background: var(--grain), linear-gradient(180deg, #3A4D7E, #24335A);
+  box-shadow: inset 0 0 0 2px rgb(244 246 250 / 0.28);
+  clip-path: polygon(0.6% 2%, 30% 0, 70% 1%, 99.4% 0, 100% 50%, 99.3% 99%, 60% 100%, 25% 99.2%, 0 100%, 0.5% 48%);
+}
+.footboard[data-seat="spectator"]::before { display: none; }
+
+/* brake instruments: how far to the roof, and how fast you're coming in */
+.gauge { width: 100%; display: grid; gap: 8px; margin-bottom: 10px; }
+.approach {
+  position: relative; height: 38px; border-radius: 6px; padding: 4px 12px;
+  background: #0F1830; box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.6), 0 1px 0 rgb(255 255 255 / 0.08);
+  --pos: 0;
+}
+.approach::before { /* the street, dashed */
+  content: ""; position: absolute; left: 10px; right: 36px; top: 50%; border-top: 2px dashed rgb(244 246 250 / 0.22);
+}
+.approach-text {
+  position: absolute; left: 12px; top: 5px; font-size: 0.68rem; font-weight: 700; color: rgb(244 246 250 / 0.82);
+  white-space: nowrap;
+}
+.approach-house { position: absolute; right: 8px; bottom: 5px; width: 22px; height: 20px; }
+.approach-house path { fill: var(--gold); }
+.approach-house rect { fill: #0F1830; }
+.approach-sleigh {
+  position: absolute; left: 8px; bottom: 4px; width: 30px; height: 14px;
+  translate: calc(var(--pos) * (var(--track, 240px))) 0;
+}
+.approach-sleigh svg { display: block; width: 100%; height: 100%; }
+.speedo {
+  position: relative; display: grid; grid-template-columns: 3fr 2fr 5fr; height: 30px;
+  border-radius: 6px; overflow: hidden; box-shadow: inset 0 0 0 2px rgb(0 0 0 / 0.35);
+  --needle: 0;
+}
+.speedo-zone {
+  display: grid; place-items: center; font-size: 0.75rem; font-weight: 700; white-space: nowrap;
+  position: relative; isolation: isolate; color: var(--snow);
+}
+/* only the colour dims when a zone is not live, the words stay readable */
+.speedo-zone::before { content: ""; position: absolute; inset: 0; z-index: -1; opacity: 0.32; transition: opacity 0.12s; }
+.speedo-zone[data-z="feather"]::before { background: #A9D8C0; }
+.speedo-zone[data-z="safe"]::before { background: var(--gold); }
+.speedo-zone[data-z="fast"]::before { background: #E2483A; }
+.gauge[data-zone="feather"] [data-z="feather"],
+.gauge[data-zone="safe"] [data-z="safe"] { color: var(--ink); }
+.gauge[data-zone="fast"] [data-z="fast"] { color: #fff; }
+.gauge[data-zone="feather"] [data-z="feather"]::before,
+.gauge[data-zone="safe"] [data-z="safe"]::before,
+.gauge[data-zone="fast"] [data-z="fast"]::before { opacity: 1; }
+.speedo-needle { /* two pointers, top and bottom, so the label stays readable */
+  position: absolute; top: 0; bottom: 0; left: 0; width: 0;
+  translate: calc(var(--needle) * var(--speedo-w, 280px)) 0;
+}
+.speedo-needle::before, .speedo-needle::after {
+  content: ""; position: absolute; left: -7px; border: 7px solid transparent;
+}
+.speedo-needle::before { top: 0; border-top: 9px solid var(--ink); border-bottom: 0; }
+.speedo-needle::after { bottom: 0; border-bottom: 9px solid var(--ink); border-top: 0; }
+.gauge[data-zone="idle"] .speedo-needle { opacity: 0.35; }
 .key-hint { display: none; }
 
 /* reins: a leather grip on two ropes that run up to the reindeer */
 .reins-control { display: grid; justify-items: center; }
 .rein-track {
-  position: relative; width: 140px; height: 196px;
+  position: relative; width: 176px; height: 196px;
   touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none;
 }
 .rein-track:active { cursor: grabbing; }
@@ -543,14 +605,14 @@ button { touch-action: manipulation; }
     repeating-linear-gradient(180deg, rgb(244 246 250 / 0.35) 0 2px, transparent 2px 18px) right / 10px 100% no-repeat;
 }
 .rein-brand {
-  position: absolute; left: 0;
+  position: absolute; left: 4px;
   font-family: var(--display); font-weight: 800; font-size: 0.78rem; letter-spacing: 0.08em; text-transform: uppercase;
   color: rgb(244 246 250 / 0.75); text-shadow: 1px 1px 0 var(--shadow);
 }
 .rein-brand.up { top: 0; }
 .rein-brand.down { bottom: 0; }
 .rein-grip {
-  position: absolute; left: 50%; top: 50%; width: 100px; height: 40px; margin: -20px 0 0 -50px;
+  position: absolute; left: 62%; top: 50%; width: 100px; height: 40px; margin: -20px 0 0 -50px;
   border-radius: 14px;
   background:
     var(--grain),
@@ -716,7 +778,7 @@ dialog::backdrop { background: rgb(14 22 42 / 0.72); }
 .tl.gap { height: 0.6rem; }
 
 .stamp {
-  position: absolute; right: 0.9rem; bottom: 1.1rem;
+  position: absolute; right: 0.9rem; bottom: 3.1rem; /* clear of the printer slot even at its tilt */
   display: grid; justify-items: center; gap: 0.1rem;
   padding: 0.35rem 0.7rem 0.4rem;
   border: 4px double currentColor; border-radius: 6px;
@@ -786,6 +848,14 @@ dialog::backdrop { background: rgb(14 22 42 / 0.72); }
   .board { margin-top: max(200px, 30svh); justify-self: stretch; }
 
   .stage[data-view="flight"] .scene { height: 58svh; }
+  /* the ending gets the whole screen: confetti all the way down */
+  .stage[data-view="flight"][data-ending] .scene { height: 100svh; }
+  .stage[data-ending] .footboard { opacity: 0; transition: opacity 0.4s; pointer-events: none; }
+  .printer { padding-inline: 0.7rem; }
+  .printer-keys { gap: 0.5rem; flex-wrap: nowrap; }
+  .printer-keys:has(#btn-own:not([hidden])) { flex-wrap: wrap; }
+  .printer-keys .ticket.small .ticket-main { font-size: 1.05rem; padding-inline: 0.75rem; white-space: nowrap; }
+  .printer-keys .stamp-btn.small { padding-inline: 0.6rem; font-size: 0.82rem; white-space: nowrap; }
   .hud-top { grid-template-columns: minmax(0, 1fr) auto; padding: 10px 10px 0; gap: 0.55rem 0.6rem; }
   .crew-strip { font-size: 0.82rem; min-height: 34px; padding: 0.25rem 0.65rem; }
   .clock { font-size: 1.05rem; padding-top: 0.25rem; }
@@ -817,13 +887,15 @@ dialog::backdrop { background: rgb(14 22 42 / 0.72); }
 
   .footboard {
     left: 0; right: 0; bottom: 0; top: 58svh;
-    padding: 18px 12px max(12px, env(safe-area-inset-bottom));
+    padding: 16px 12px max(12px, env(safe-area-inset-bottom));
     align-content: center;
+    filter: none; rotate: none;
     background:
       var(--grain),
       linear-gradient(180deg, #22325A, var(--ink) 30%);
   }
-  .footboard::before { /* the snowbank edge where the scene meets the footboard */
+  .footboard::before, .footboard[data-seat="spectator"]::before { /* the snowbank edge where the scene meets the footboard */
+    display: block; inset: auto;
     content: ""; position: absolute; left: 0; right: 0; top: -9px; height: 18px;
     background: var(--snow);
     clip-path: polygon(0 50%, 4% 30%, 9% 45%, 15% 25%, 22% 40%, 30% 28%, 37% 46%, 45% 30%, 53% 42%, 60% 24%, 68% 40%, 76% 30%, 83% 46%, 90% 28%, 96% 40%, 100% 30%, 100% 75%, 0 80%);
@@ -833,8 +905,14 @@ dialog::backdrop { background: rgb(14 22 42 / 0.72); }
   .rein-track { width: 100%; height: min(36svh, 310px); }
   .rein-track::before { left: 14px; right: 14px; }
   .rein-brand { left: 30px; font-size: 0.85rem; }
-  .rein-grip { width: 170px; height: 60px; margin: -30px 0 0 -85px; border-radius: 18px; }
+  .rein-grip { left: 50%; width: 170px; height: 60px; margin: -30px 0 0 -85px; border-radius: 18px; }
   .lever { width: min(100%, 460px); }
+  .brake-control { align-content: space-between; height: 100%; }
+  .gauge { margin-bottom: 4px; }
+  .approach { height: 44px; }
+  .approach-text { font-size: 0.78rem; top: 6px; }
+  .speedo { height: 38px; }
+  .speedo-zone { font-size: 0.85rem; }
   .key-hint { display: none; }
   .deck { bottom: calc(42svh + 12px); }
 }
