@@ -257,6 +257,17 @@ export function makeWorld(seed: number): World {
     });
     x = x1 + rng.range(50, 130);
   }
+  // The gift tags on a phone show only the house number, so the three stops
+  // never share one. Same side of the street, a couple of doors along.
+  const taken = new Set<number>();
+  for (const hi of deliveries) {
+    const h = houses[hi];
+    const m = /^No\. (\d+) (.*)$/.exec(h.name)!;
+    let n = Number(m[1]);
+    while (taken.has(n)) n += 2;
+    taken.add(n);
+    h.name = `No. ${n} ${m[2]}`;
+  }
   // Weather for the later stops. Derived from the finished houses only, so the
   // town itself is exactly what it was before there was any weather.
   const updrafts: Updraft[] = [];

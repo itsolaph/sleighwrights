@@ -168,6 +168,7 @@ if (SECTIONS.has("start")) {
 if (SECTIONS.has("flight")) {
   const desk = await page(D1440, "desktop");
   await desk.goto(base);
+  await desk.fill("#name", "Wick");
   await desk.click("#btn-create");
   await desk.waitForSelector("#hud:not([hidden])");
   const code = await desk.locator("#hud-code").textContent();

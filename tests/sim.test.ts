@@ -181,3 +181,11 @@ test("board ranks clean landings first, then faster time; keeps 10", () => {
   assert.equal(ranked.length, 10);
   assert.match(teamworkLine(10, 5), /human for 10 s and autopilot for 5 s/);
 });
+
+test("world: the three stops never share a house number (phone tags show only the number)", () => {
+  for (let seed = 1; seed <= 300; seed++) {
+    const w = makeWorld(seed);
+    const nos = w.deliveries.map((i) => /^No\. (\d+) /.exec(w.houses[i].name)![1]);
+    assert.equal(new Set(nos).size, 3, `seed ${seed}: ${nos.join(", ")}`);
+  }
+});
