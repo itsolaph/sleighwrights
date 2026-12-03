@@ -1,3 +1,5 @@
+import { drawSpeedDial, landingGauge } from "./dial.js";
+
 // The cut-paper town at blue hour, drawn procedurally. World units have y up;
 // the ground is y = 0. Three paper layers (far, mid, near) with seeded jagged
 // edges and one hard paper shadow, two depths of snow, lamplit windows, a
@@ -24,8 +26,6 @@ const SHOPS = {
   sweets: { sign: "Sweets", paper: "#2E2E5A", awning: ["#E7A6A1", "#F4F6FA"], display: "jars", upper: "round", hang: true },
 };
 const SHOP_KEYS = Object.keys(SHOPS);
-// landing feel thresholds (mirrors the server's grading closely enough to draw a dial)
-const SAFE = { vx: 100, vy: 90 };
 
 function rng(seed) {
   let s = seed >>> 0;
@@ -145,6 +145,10 @@ export class Scene {
     this.smokeClock = 0;
     this.crew = { reins: null, brake: null, ap: true, me: null };
     this.hint = null;
+    this.hintAt = null; // where the hint note last hung, so it can fall away
+    this.falling = null;
+    this.stamps = [];
+    this.avoid = []; // screen rects with text on them: no stars or snow there
     this.fx = { hit: 0, frozen: null, shake: 0, squash: 0, sx: 0, sy: 0 };
     this.grainTile = makeGrain();
     this.grain = this.ctx.createPattern(this.grainTile, "repeat");
@@ -202,6 +206,7 @@ export class Scene {
     this.particles = [];
     this.confetti = [];
     this.words = [];
+    this.stamps = [];
     const rand = rng(world.seed ^ 0xa11ce);
     // three different shops, picked by the seed
     const order = [...SHOP_KEYS];
@@ -354,11 +359,16 @@ export class Scene {
     const motion = !this.reduced;
     if (e.e === "land") {
       const touch = e.touch ?? (e.q === "clean" ? "firm" : "thud");
-      const word = touch === "feather" ? "Feather!" : touch === "firm" ? "Firm" : "Thud!";
-      this.word(word, x, y + 124, touch === "thud" ? "thud" : "big");
-      if (e.pts != null) this.word(`+${e.pts}`, x + 4, y + 98, "pts");
-      if (e.chimney) this.word("Down the chimney", x, y + 156, "small");
-      if (e.streak > 1) this.word(`${e.streak} in a row`, x, y + 180, "small");
+      // the touchdown readout, in the receipt's voice: rubber stamps by the roof
+      const base = { feather: 300, firm: 200, thud: 80 }[touch] ?? 0;
+      const lines = [{ text: `${touch.toUpperCase()} +${base}`, tone: touch }];
+      if (e.chimney) lines.push({ text: "CHIMNEY +150", tone: "chimney" });
+      const extra = (e.pts ?? 0) - base - (e.chimney ? 150 : 0);
+      if (e.streak > 1 && extra > 0) lines.push({ text: `STREAK x${e.streak} +${extra}`, tone: "feather" });
+      const h0 = this.world.houses[e.h];
+      const px = h0?.patch ? (h0.patch.x0 + h0.patch.x1) / 2 : x;
+      const py = h0?.patch ? h0.patch.y : y;
+      lines.forEach((l, k) => this.stamps.push({ ...l, x: px + (k % 2 ? 26 : -10), y: py + 150 + k * 34, t: performance.now() + k * 170, rot: (k % 2 ? 0.07 : -0.09) }));
       const n = touch === "thud" ? 46 : touch === "firm" ? 26 : 16;
       this.puff(x, y, motion ? n : 8, touch === "thud" ? 1.5 : 1);
       if (motion) {
@@ -485,6 +495,7 @@ export class Scene {
     ctx.fillRect(-20, -20, W + 40, H + 40);
 
     for (const s of this.stars) {
+      if (this.covered(s.x * W, s.y * H)) continue;
       const a = this.reduced ? 0.55 : 0.35 + 0.3 * Math.sin(t * 1.3 + s.p);
       ctx.fillStyle = `rgba(244,246,250,${a.toFixed(2)})`;
       ctx.fillRect(s.x * W, s.y * H, s.r, s.r);
@@ -575,9 +586,15 @@ export class Scene {
     this.screen();
     if (snap && this.view === "flight" && !this.quiet) {
       this.drawCrewTags(ctx, snap, local);
-      if (snap.ph === "flying") this.drawDial(ctx, snap, target);
+      if (snap.ph === "flying" && this.crew.me !== "brake") this.drawDial(ctx, snap, target);
       if (this.hint) this.drawHint(ctx, snap, t);
     }
+    if (!this.hint && this.hintAt) {
+      this.falling = { ...this.hintAt, t0: now };
+      this.hintAt = null;
+    }
+    if (this.falling) this.drawFalling(ctx, now);
+    this.drawStamps(ctx, now);
     this.drawWords(ctx, now);
     if (snap && this.view === "flight" && !this.quiet) this.drawPointer(ctx, snap, target, t);
     this.drawConfetti(ctx, dt);
@@ -973,6 +990,23 @@ export class Scene {
     const state = snap ? deliveryState(this.world, snap, h.i) : null;
     const isTarget = h.i === target && !state;
     const zone = p.zone ?? p.x1 - 50;
+    if (isTarget) {
+      // the touchdown zone, lit on the roof itself: gold to land on, red by the chimney
+      const pulse = this.reduced ? 0.9 : 0.72 + 0.2 * Math.sin(t * 4);
+      const glow = ctx.createLinearGradient(0, p.y, 0, p.y + 46);
+      glow.addColorStop(0, `rgba(255,207,112,${(0.42 * pulse).toFixed(2)})`);
+      glow.addColorStop(1, "rgba(255,207,112,0)");
+      ctx.fillStyle = glow;
+      ctx.fillRect(p.x0, p.y, p.x1 - p.x0, 46);
+      ctx.fillStyle = C.shadow;
+      ctx.fillRect(p.x0 + 2, p.y - 3, p.x1 - p.x0, 6);
+      ctx.fillStyle = `rgba(255,207,112,${pulse.toFixed(2)})`;
+      ctx.fillRect(p.x0, p.y - 1, zone - p.x0, 6);
+      ctx.fillStyle = `rgba(240,90,70,${pulse.toFixed(2)})`;
+      ctx.fillRect(zone, p.y - 1, p.x1 - zone, 6);
+      ctx.fillStyle = this.grain;
+      ctx.fillRect(p.x0, p.y - 1, p.x1 - p.x0, 6);
+    }
     // string of lights
     const y = p.y + 9;
     ctx.strokeStyle = "rgba(28,42,71,0.9)";
@@ -1008,10 +1042,18 @@ export class Scene {
     // the bonus zone gets a small paper label
     const zx = (zone + p.x1) / 2;
     this.signLabel(ctx, "+150", zx, p.y + 34);
-    // bobbing arrow above the middle of the strip
+    // the bobbing arrow is only a backup now: it fades out as the sleigh gets close
+    const far = snap ? Math.abs((p.x0 + p.x1) / 2 - snap.x) : 1000;
+    const arrowA = clamp((far - 240) / 200, 0, 1);
+    if (arrowA <= 0) return;
     const bob = this.reduced ? 0 : Math.sin(t * 3.2) * 8;
     const ax = (p.x0 + zone) / 2;
     const ay = p.y + 92 + bob;
+    ctx.save();
+    ctx.globalAlpha = arrowA;
+    ctx.translate(ax, ay);
+    ctx.scale(0.8, 0.8);
+    ctx.translate(-ax, -ay);
     const arrow = new Path2D();
     arrow.moveTo(ax - 9, ay + 28);
     arrow.lineTo(ax + 9, ay + 28);
@@ -1030,6 +1072,7 @@ export class Scene {
     ctx.fill(arrow);
     ctx.fillStyle = this.grain;
     ctx.fill(arrow);
+    ctx.restore();
   }
 
   signLabel(ctx, text, x, y) {
@@ -1417,11 +1460,13 @@ export class Scene {
       { name: this.crew.reins, off: 4, up: 76, dx: 10, on: Math.abs(r) > 0.3, seat: "reins" },
       { name: this.crew.brake ?? "Autopilot", off: -36, up: 22, dx: -40, on: b > 0.2, seat: "brake" },
     ];
+    // partner presence: the brake tag says so, out loud, while the brake is on
     ctx.font = `700 ${Math.round(11 * k)}px ${BODY}`;
     ctx.textBaseline = "middle";
     for (const tg of tags) {
       if (!tg.name) continue;
-      const label = tg.name.length > 11 ? `${tg.name.slice(0, 10)}.` : tg.name;
+      const short = tg.name.length > 11 ? `${tg.name.slice(0, 10)}.` : tg.name;
+      const label = tg.seat === "brake" && tg.on && this.crew.me !== "brake" ? `${short} braking` : short;
       const ax = sx + tg.off * s.d * this.sc;
       const ay = sy - (tg.seat === "brake" ? 30 : 46) * this.sc;
       const tx = sx + (tg.off + tg.dx) * s.d * this.sc;
@@ -1434,6 +1479,13 @@ export class Scene {
       ctx.moveTo(ax, ay);
       ctx.lineTo(tx, ty + hgt / 2);
       ctx.stroke();
+      if (tg.on && tg.seat === "brake") {
+        const g = ctx.createRadialGradient(tx, ty, 2, tx, ty, w * 0.8);
+        g.addColorStop(0, "rgba(255,190,90,0.55)");
+        g.addColorStop(1, "rgba(255,190,90,0)");
+        ctx.fillStyle = g;
+        ctx.fillRect(tx - w, ty - w, w * 2, w * 2);
+      }
       ctx.fillStyle = C.shadow;
       ctx.fillRect(tx - w / 2 + 1.5, ty - hgt / 2 + 2.5, w, hgt);
       ctx.fillStyle = tg.on ? C.window : tg.name === "Autopilot" ? "#B9C0D3" : "#EFE6D4";
@@ -1446,7 +1498,7 @@ export class Scene {
     ctx.textBaseline = "alphabetic";
   }
 
-  /** Speed dial near the sleigh while approaching a roof: red too fast, gold safe, pale feather-soft. */
+  /** The landing-speed dial near the sleigh while approaching a roof. Same instrument as the brake deck. */
   drawDial(ctx, s, target) {
     if (target == null) return;
     const h = this.world.houses[target];
@@ -1454,44 +1506,13 @@ export class Scene {
     const ahead = ((p.x0 + p.x1) / 2 - s.x) * s.d;
     if (ahead > 750 || ahead < -220 || s.y - p.y > 420) return;
     const fade = clamp((750 - ahead) / 150, 0, 1);
-    const bad = Math.max(Math.abs(s.vx) / SAFE.vx, Math.max(0, -s.vy) / SAFE.vy);
-    const [sx, sy] = this.toScreen(s.x - s.d * 46, s.y + 70);
-    const R = 17 * clamp(this.sc, 0.8, 1.1);
-    const x = sx;
-    const y = sy;
-    const ang = (v) => Math.PI + clamp(v / 2, 0, 1) * Math.PI; // 0 -> left, 2 -> right
-    ctx.save();
-    ctx.globalAlpha = fade;
-    ctx.fillStyle = C.shadow;
-    ctx.beginPath();
-    ctx.arc(x + 1.5, y + 2.5, R + 4, Math.PI, 0);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = "#EFE6D4";
-    ctx.beginPath();
-    ctx.arc(x, y, R + 4, Math.PI, 0);
-    ctx.closePath();
-    ctx.fill();
-    ctx.lineWidth = 6;
-    for (const [a0, a1, col] of [[0, 0.6, "#7DBE9E"], [0.6, 1, C.window], [1, 2, C.fast]]) {
-      ctx.strokeStyle = col;
-      ctx.beginPath();
-      ctx.arc(x, y, R - 2, ang(a0), ang(a1));
-      ctx.stroke();
-    }
-    const a = ang(bad);
-    ctx.strokeStyle = C.near;
-    ctx.lineWidth = 2.2;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + Math.cos(a) * (R + 1), y + Math.sin(a) * (R + 1));
-    ctx.stroke();
-    ctx.fillStyle = C.near;
-    ctx.beginPath();
-    ctx.arc(x, y, 2.6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    const g = landingGauge(s.vx, s.vy);
+    const k = clamp(this.sc, 0.85, 1.15);
+    const R = 42 * k;
+    let [x, y] = this.toScreen(s.x - s.d * 100, s.y + 100);
+    x = clamp(x, R + 8, this.W - R - 8);
+    y = clamp(y, R + 8, this.H - R);
+    drawSpeedDial(ctx, x, y, { R, u: g.u, zone: g.zone, grain: this.grain, alpha: fade });
   }
 
   drawHint(ctx, s, t) {
@@ -1515,6 +1536,83 @@ export class Scene {
     ctx.restore();
     ctx.textAlign = "start";
     ctx.textBaseline = "alphabetic";
+    this.hintAt = { text, x: x + w / 2, y: y + 12, w };
+  }
+
+  /** The hint note lets go of the sleigh and falls away once you've used the keys. */
+  drawFalling(ctx, now) {
+    const f = this.falling;
+    const age = (now - f.t0) / 1000;
+    if (age > 0.8) { this.falling = null; return; }
+    const drop = this.reduced ? 0 : 260 * age * age + 30 * age;
+    ctx.save();
+    ctx.globalAlpha = clamp(1 - age / 0.8, 0, 1);
+    ctx.translate(f.x + (this.reduced ? 0 : age * 24), f.y + drop);
+    ctx.rotate(this.reduced ? -0.025 : -0.025 + age * 1.3);
+    ctx.font = `700 13px ${BODY}`;
+    ctx.fillStyle = C.shadow;
+    ctx.fillRect(-f.w / 2 + 2, -12 + 3, f.w, 24);
+    ctx.fillStyle = "#EFE6D4";
+    ctx.fillRect(-f.w / 2, -12, f.w, 24);
+    ctx.fillStyle = C.near;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(f.text, 0, 1);
+    ctx.restore();
+  }
+
+  /** Rubber stamps on paper slips by the roof: FIRM +200, CHIMNEY +150. */
+  drawStamps(ctx, now) {
+    if (!this.stamps.length) return;
+    const INK = { feather: "#1F5E4F", firm: "#2C3F66", thud: "#B3122E", chimney: "#B3122E" };
+    const keep = [];
+    const k = clamp(this.sc, 0.8, 1.1);
+    for (const st of this.stamps) {
+      const age = (now - st.t) / 1000;
+      if (age > 2.8) continue;
+      keep.push(st);
+      if (age < 0) continue;
+      const [x, y] = this.toScreen(st.x, st.y);
+      const slam = this.reduced || age > 0.16 ? 1 : 1.9 - 0.9 * (age / 0.16);
+      ctx.save();
+      ctx.globalAlpha = age > 2.3 ? clamp((2.8 - age) / 0.5, 0, 1) : clamp(age / 0.06, 0, 1);
+      ctx.translate(x, y);
+      ctx.rotate(st.rot);
+      ctx.scale(slam * k, slam * k);
+      ctx.font = `800 17px ${DISPLAY}`;
+      const w = ctx.measureText(st.text).width + 22;
+      const h = 30;
+      // the slip it lands on
+      ctx.fillStyle = C.shadow;
+      ctx.fillRect(-w / 2 - 4 + 2, -h / 2 - 4 + 3, w + 8, h + 8);
+      ctx.fillStyle = "#F3EBDB";
+      ctx.fillRect(-w / 2 - 4, -h / 2 - 4, w + 8, h + 8);
+      ctx.fillStyle = this.grain;
+      ctx.fillRect(-w / 2 - 4, -h / 2 - 4, w + 8, h + 8);
+      // the stamp itself: a double inked frame
+      const ink = INK[st.tone] ?? INK.firm;
+      ctx.strokeStyle = ink;
+      ctx.fillStyle = ink;
+      ctx.globalAlpha *= 0.92;
+      ctx.lineWidth = 2.4;
+      ctx.strokeRect(-w / 2, -h / 2, w, h);
+      ctx.lineWidth = 1;
+      ctx.strokeRect(-w / 2 + 3.5, -h / 2 + 3.5, w - 7, h - 7);
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(st.text, 0, 1);
+      ctx.restore();
+    }
+    this.stamps = keep;
+  }
+
+  /** Text sits here (title, pitch, clock): keep stars and snow off it. */
+  setAvoid(rects) {
+    this.avoid = rects;
+  }
+  covered(x, y) {
+    for (const r of this.avoid) if (x > r.l && x < r.r && y > r.t && y < r.b) return true;
+    return false;
   }
 
   drawWords(ctx, now) {
@@ -1632,6 +1730,7 @@ export class Scene {
       if (f.y > 1.02) { f.y = -0.02; f.x = Math.random(); }
       if (f.x < -0.02) f.x += 1.04;
       if (f.x > 1.02) f.x -= 1.04;
+      if (this.covered(f.x * W, f.y * H)) continue;
       if (depth) {
         // near flakes are little cut-paper stars
         ctx.save();
