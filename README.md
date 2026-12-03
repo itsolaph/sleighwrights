@@ -38,6 +38,22 @@ The game runs on one long-lived Node.js process at `netlify/server/index.ts`, an
 
 HTTP endpoints, all under `/api/*`: `ws` (WebSocket), `health`, `town` (the start screen's street), `board`, `receipt/:id`, `room/:code`.
 
+## Security limits
+
+Everything below lives in `netlify/server/limits.ts` and runs in memory. One instance owns every room, so there is nothing to coordinate across instances.
+
+- **Per socket.** Every message costs a token, whatever its type (input, ping, seat, name, deck), before it is parsed: a burst of 40, refilling at 30 a second. A real client sends at most 20 inputs a second plus a ping every 2 s. Over the limit, messages are dropped. Each drop costs a token from a second bucket (burst 60, refilling 10 a second), and when that runs out the socket is closed with 1008. A slow flood at twice the allowed rate is closed within a few seconds.
+- **Seat changes and "fly again"** make the room broadcast, so they cost one more token: 3 at once, then one every 2 s per socket, and at most 6 at once, then one a second, per room.
+- **Per IP.** The address comes from `x-nf-client-connection-ip`, then the first `x-forwarded-for`.
+  - Creating a room: 10 at once, then one every 6 s.
+  - Looking a room up by code (`/api/room/:code` or a WebSocket join): 30 at once, then one a second.
+  - Lookups that miss: 10 at once, then one every 30 s. This is the limit that matters for guessing.
+  - Over a limit, HTTP and WebSocket upgrades get a 429 before any socket is opened. Idle buckets are pruned, and the table never holds more than 10,000 addresses.
+- **Why four-letter codes are fine.** Codes use 18 easy-to-read letters, so there are 18^4 = 104,976 of them. With 10 flights live, one address guessing at 120 misses an hour needs about 87 hours to find one. Even with the sky full (300 rooms) it takes about 3 hours, and a lucky guess only gets a spectator seat or a free seat in a stranger's sleigh.
+- **Frame size.** `upgradeWebSocket` has no option for a payload cap (the underlying `ws` server keeps its default), so the server closes a socket with 1009 on its first message over 1 KB, before parsing it, and with 1003 on any binary frame. Real messages are under 100 characters.
+- **Snapshot writes.** A room is written to Blobs only when its state changed since its last write and at least one device is connected to it. A paused or finished room is not written again. At most 8 writes start per 2 s window, shared out round robin. Shutdown writes every changed room at once.
+- **Rooms.** At most 300 live rooms and 10 devices per room. Empty rooms are dropped after 10 minutes, or after 1 minute when the sky is full.
+
 ## Run it locally
 
 Needs Node.js 22.12 or newer (the tests and scripts use Node's built-in TypeScript type stripping).

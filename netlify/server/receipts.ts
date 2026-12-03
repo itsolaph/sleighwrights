@@ -180,8 +180,24 @@ export function rankBoard(entries: (Partial<BoardEntry> & { id: string; crew: st
     .slice(0, keep);
 }
 
+/** The same crew whichever seat each of them had: names, case-folded and sorted. */
+export function crewKey(crew: string[]): string {
+  return crew.map((n) => n.trim().toLowerCase()).sort().join("|");
+}
+
+/** Keep each crew's best run only. Expects entries already ranked best first. */
+export function dedupeCrews<T extends { crew: string[] }>(ranked: T[]): T[] {
+  const seen = new Set<string>();
+  return ranked.filter((e) => {
+    const k = crewKey(e.crew);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
 export function boardView(entries: BoardEntry[]): BoardView {
-  const all = rankBoard(entries, BOARD_KEEP);
+  const all = dedupeCrews(rankBoard(entries, BOARD_KEEP));
   return {
     board: all.slice(0, 10),
     pairs: all.filter((e) => e.pair).slice(0, 5),
@@ -232,7 +248,8 @@ export async function addToBoard(r: Receipt): Promise<BoardEntry[]> {
   const current = await getBoard();
   const names = r.crew.map((c) => c.name).filter((n, i, a) => a.indexOf(n) === i);
   if (isBotCrew(names)) return current; // test bots never make the board
-  board = rankBoard([...current, { id: r.id, crew: names, clean: r.clean, time: r.time, ts: r.ts, score: r.score ?? r.clean * 200, pair: !!r.pair }], BOARD_KEEP);
+  // One line per crew: a better run replaces their old one, a worse one changes nothing.
+  board = dedupeCrews(rankBoard([...current, { id: r.id, crew: names, clean: r.clean, time: r.time, ts: r.ts, score: r.score ?? r.clean * 200, pair: !!r.pair }], BOARD_KEEP));
   try {
     await getStore("board").setJSON(boardKey, board);
   } catch {

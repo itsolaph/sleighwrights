@@ -6,6 +6,7 @@
 import type { WebSocket } from "@netlify/server";
 import { getStore } from "@netlify/blobs";
 import * as sim from "./sim.ts";
+import { ROOM_SEAT_BURST, ROOM_SEAT_PER_SEC, TokenBucket } from "./limits.ts";
 import { addToBoard, buildReceipt, newReceiptId, saveReceipt, type CrewEntry, type HumanStats, type Receipt } from "./receipts.ts";
 
 export type Seat = "reins" | "brake" | "spectator";
@@ -27,6 +28,8 @@ const MAX_ROOMS = 300;
 const EMPTY_ROOM_TTL = 10 * 60 * 1000;
 const TICK_MS = 1000 / sim.TICK_HZ;
 const SAVE_EVERY_MS = 2000;
+/** At most this many Blobs writes start per save window; the rest wait their turn. */
+export const MAX_WRITES_PER_WINDOW = 8;
 export const SAVE_MAX_AGE = 15 * 60 * 1000;
 export const SAVE_ENDED_MAX_AGE = 2 * 60 * 1000;
 const RESTORED_FRESH_MS = 10_000;
@@ -150,8 +153,11 @@ export class Room {
   emptySince = 0;
   createdAt = Date.now();
   restoredAt = 0;
-  savedTick = -1;
+  /** What the last successful write said, so an unchanged room is never written again. */
+  savedKey: string | null = null;
   saving = false;
+  /** Seat changes make the room broadcast, so the room caps them too. */
+  seatLimit = new TokenBucket(ROOM_SEAT_BURST, ROOM_SEAT_PER_SEC);
 
   constructor(code: string, seed?: number) {
     this.code = code;
@@ -401,6 +407,24 @@ export class Room {
     };
   }
 
+  /**
+   * Everything a snapshot holds except the clock fields. The tick counter
+   * advances even while a room is paused, so it can't be the change test.
+   */
+  changeKey(): string {
+    return JSON.stringify([
+      this.flight, this.seed, this.state,
+      [...this.members.values()].map((m) => [m.cid, m.name, m.seat]),
+      this.humanBrakeTicks, this.autoBrakeTicks,
+      [...this.crewLog.values()], [...this.human.values()], this.receipt?.id ?? null,
+    ]);
+  }
+
+  /** Worth a write: someone is connected, nothing is in flight, and it changed. */
+  needsSave(): boolean {
+    return !this.saving && this.connected().length > 0 && this.changeKey() !== this.savedKey;
+  }
+
   static fromSaved(saved: SavedRoom): Room {
     const room = new Room(saved.code, saved.seed);
     room.flight = saved.flight;
@@ -417,7 +441,7 @@ export class Room {
       const seat: Seat = m.seat === "reins" || m.seat === "brake" ? m.seat : "spectator";
       room.members.set(m.cid, { cid: m.cid, name: cleanName(m.name), seat, socket: null, r: 0, b: 0, bucket: 25, bucketAt: now });
     }
-    room.savedTick = saved.tick;
+    room.savedKey = room.changeKey(); // what's in Blobs already
     room.emptySince = now; // nobody is connected yet
     return room;
   }
@@ -426,10 +450,10 @@ export class Room {
   async save(): Promise<void> {
     if (this.saving) return;
     this.saving = true;
-    const tick = this.tick;
+    const key = this.changeKey();
     try {
       await roomStore.set(this.code, this.toSaved());
-      this.savedTick = tick;
+      this.savedKey = key;
     } catch {
       /* Blobs unavailable: the room just won't survive a swap */
     } finally {
@@ -489,11 +513,44 @@ export function restoreRoom(raw: string): Promise<Room | null> {
   return p;
 }
 
-/** Save every room now (shutdown). Resolves after all writes or the timeout. */
+/**
+ * Pick up to `max` rooms that need a write, starting at `cursor` and wrapping,
+ * so a busy night shares the writes out fairly. Pure: the caller does the I/O.
+ */
+export function planSaves(list: Room[], max: number, cursor: number): { picks: Room[]; cursor: number } {
+  const picks: Room[] = [];
+  const n = list.length;
+  if (!n) return { picks, cursor: 0 };
+  let next = cursor % n;
+  for (let i = 0; i < n && picks.length < max; i++) {
+    const at = (cursor + i) % n;
+    if (list[at].needsSave()) {
+      picks.push(list[at]);
+      next = (at + 1) % n;
+    }
+  }
+  return { picks, cursor: next };
+}
+
+let saveCursor = 0;
+
+/** One periodic save window: write the rooms that changed, at most `max` of them. */
+export function saveWindow(max = MAX_WRITES_PER_WINDOW): Room[] {
+  const plan = planSaves([...rooms.values()], max, saveCursor);
+  saveCursor = plan.cursor;
+  for (const r of plan.picks) void r.save();
+  return plan.picks;
+}
+
+/**
+ * Save every room that changed and has someone connected, now (shutdown).
+ * No per-window cap here: this is the last chance. Resolves after all writes
+ * or the timeout.
+ */
 export async function saveAll(timeoutMs = 1500): Promise<void> {
   const all = Promise.all([...rooms.values()].map((r) => {
     r.saving = false; // a stale periodic write must not block the final one
-    return r.save();
+    return r.needsSave() ? r.save() : undefined;
   }));
   await Promise.race([all, new Promise((res) => setTimeout(res, timeoutMs).unref?.())]);
 }
@@ -557,6 +614,7 @@ export function resetRooms() {
   loop = null;
   rooms.clear();
   restoring.clear();
+  saveCursor = 0;
 }
 
 function runLoop() {
@@ -581,9 +639,7 @@ function runLoop() {
   }
   if (now - lastSave >= SAVE_EVERY_MS) {
     lastSave = now;
-    for (const room of rooms.values()) {
-      if (room.connected().length && room.tick !== room.savedTick) void room.save();
-    }
+    saveWindow();
   }
   if (now - lastDeck >= 1000) {
     lastDeck = now;
