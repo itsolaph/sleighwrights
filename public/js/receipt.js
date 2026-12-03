@@ -1,7 +1,7 @@
 // The landing receipt: one line model, printed line by line out of the
 // little thermal printer, and drawn again onto a canvas for "Save picture".
 
-const TOUCH = { feather: "Feather landing", firm: "Firm landing", thud: "Thud", missed: "Not delivered" };
+const TOUCH = { feather: "Feather landing", firm: "Firm landing", thud: "Thud landing", missed: "Not delivered" };
 const OUTCOME = { clean: "Clean landing", bumpy: "Bumpy landing", missed: "Not delivered" };
 
 export function stampFor(r) {
@@ -19,6 +19,38 @@ export function toneFor(stamp) {
 }
 
 const fmt = (n) => n.toLocaleString("en-GB");
+const signed = (n) => (n < 0 ? `-${fmt(-n)}` : `+${fmt(n)}`);
+
+// Mirrors POINTS in netlify/server/sim.ts.
+const POINTS = { feather: 300, firm: 200, thud: 80, chimney: 150, bump: 20, timePerSecond: 4, limit: 75 };
+
+/**
+ * Split the score into lines that add up: each landing's grade, chimney and
+ * streak points, then the bump penalty and the time bonus. The last two are
+ * solved from the total so the sum always matches it exactly.
+ */
+export function scoreLines(r) {
+  const rows = [];
+  let sum = 0;
+  for (const d of r.deliveries) {
+    const base = POINTS[d.touch] ?? 0;
+    const chimney = d.chimney ? POINTS.chimney : 0;
+    const streak = Math.max(0, (d.pts ?? 0) - base - chimney);
+    rows.push({ d, base, chimney, streak });
+    sum += base + chimney + streak;
+  }
+  const bumps = r.bounces ?? 0;
+  const expected = r.reason === "done" ? Math.max(0, Math.round((POINTS.limit - r.time) * POINTS.timePerSecond)) : 0;
+  // bumps cost 20 each; the bonus is whatever makes the total (the clock is rounded on the receipt)
+  let penalty = bumps * POINTS.bump;
+  let bonus = r.score - sum + penalty;
+  if (Math.abs(bonus - expected) > 3) {
+    // the score hit the floor of zero mid-flight, so not every bump cost its full 20
+    bonus = expected;
+    penalty = sum + bonus - r.score;
+  }
+  return { rows, sum, bumps, penalty, bonus };
+}
 
 /** Everything the receipt says, in order. */
 export function receiptLines(r) {
@@ -31,31 +63,61 @@ export function receiptLines(r) {
   L.push({ cls: "center small", text: "Rooftop deliveries by sleigh" });
   L.push({ cls: "center small", text: `Flight ${r.flight}, ${date}, ${time}` });
   L.push(rule);
-  for (const d of r.deliveries) {
-    L.push({ cls: "house", text: d.house });
-    const label = d.touch ? TOUCH[d.touch] ?? d.touch : OUTCOME[d.outcome] ?? d.outcome;
-    L.push({ cls: "row indent", left: label, right: d.pts != null ? `+${fmt(d.pts)}` : "" });
-    if (d.chimney) L.push({ cls: "row indent small", left: "Dropped down the chimney", right: "" });
-    L.push({ cls: "indent small", text: d.line });
+  // the funniest line is printed big, once, under its own gift
+  let headline = r.headline ?? r.deliveries.find((d) => d.outcome !== "clean")?.line ?? r.deliveries[0]?.line ?? "";
+  if (r.score != null) {
+    const sc = scoreLines(r);
+    for (const { d, base, chimney, streak } of sc.rows) {
+      L.push({ cls: "house", text: d.house });
+      const label = d.touch && d.touch !== "missed" ? TOUCH[d.touch] ?? d.touch : "Not delivered";
+      L.push({ cls: "row indent", left: label, right: signed(base) });
+      if (chimney) L.push({ cls: "row indent", left: "Down the chimney", right: signed(chimney) });
+      if (streak) L.push({ cls: "row indent", left: "Perfect drop streak", right: signed(streak) });
+      if (headline && d.line === headline) {
+        L.push({ cls: "big", text: d.line, pause: 420 });
+        headline = "";
+      } else L.push({ cls: "indent small", text: d.line });
+    }
+    L.push(rule);
+    L.push({ cls: "row", left: "Landings", right: signed(sc.sum) });
+    // each bump costs 20, except while the score is still 0 (it can't go lower)
+    const bumpLabel = !sc.bumps ? "Bumps, none" : sc.penalty === sc.bumps * POINTS.bump ? `Bumps, ${sc.bumps} x -${POINTS.bump}` : `Bumps, ${sc.bumps} (some at 0 points)`;
+    L.push({ cls: "row", left: bumpLabel, right: sc.penalty ? signed(-sc.penalty) : "0" });
+    if (r.reason === "done") L.push({ cls: "row", left: `Time left, ${Math.max(0, POINTS.limit - r.time).toFixed(1)} s`, right: signed(sc.bonus) });
+    else L.push({ cls: "row", left: "Time left", right: "0" });
+    L.push({ cls: "row total", left: "TOTAL", right: fmt(r.score) });
+    L.push({ cls: "row small", left: "Flight time", right: `${r.time.toFixed(1)} s` });
+  } else {
+    // receipts saved before scoring existed
+    for (const d of r.deliveries) {
+      L.push({ cls: "house", text: d.house });
+      L.push({ cls: "row indent", left: OUTCOME[d.outcome] ?? d.outcome, right: "" });
+      L.push({ cls: "indent small", text: d.line });
+    }
+    L.push(rule);
+    L.push({ cls: "row", left: "Flight time", right: `${r.time.toFixed(1)} s` });
+    L.push({ cls: "row", left: "Bumps", right: String(r.bounces) });
+    L.push({ cls: "row total", left: "Clean landings", right: `${r.clean} of ${r.deliveries.length}` });
   }
-  L.push(rule);
-  L.push({ cls: "row", left: "Flight time", right: `${r.time.toFixed(1)} s` });
-  L.push({ cls: "row", left: "Bumps", right: String(r.bounces) });
-  if (r.bestStreak > 1) L.push({ cls: "row", left: "Perfect drops in a row", right: String(r.bestStreak) });
-  if (r.score != null) L.push({ cls: "row total", left: "TOTAL", right: fmt(r.score) });
-  else L.push({ cls: "row total", left: "Clean landings", right: `${r.clean} of ${r.deliveries.length}` });
   L.push(rule);
   const crewLines = r.crewLines?.length ? r.crewLines : [`Crew: ${r.crew.map((c) => `${c.name} on the ${c.seat}`).join(", ")}.`, r.teamwork?.line].filter(Boolean);
   for (const c of crewLines) L.push({ cls: "crewline", text: c });
-  L.push(rule);
-  const headline = r.headline ?? r.deliveries.find((d) => d.outcome !== "clean")?.line ?? r.deliveries[0]?.line ?? "";
-  if (headline) L.push({ cls: "big", text: headline, pause: 420 });
+  if (headline) {
+    L.push(rule);
+    L.push({ cls: "big", text: headline, pause: 420 });
+  }
   L.push(rule);
   L.push({ cls: "center small", text: "Thank you for flying. Mind the chimneys." });
   L.push({ cls: "center small", text: `Receipt ${r.id}` });
   // room for the rubber stamp
-  for (let i = 0; i < 10; i++) L.push({ cls: "gap" });
+  for (let i = 0; i < 9; i++) L.push({ cls: "gap" });
   return L;
+}
+
+/** How long printReceipt takes at this speed, so another screen can wait for it. */
+export function printDuration(r, speed) {
+  if (!(speed > 0)) return 0;
+  return receiptLines(r).reduce((t, l) => t + (l.pause ?? 0) + (l.cls === "rule" || l.cls === "gap" ? speed * 0.5 : speed), 0) + 380;
 }
 
 function lineEl(l) {
@@ -98,8 +160,10 @@ export function printReceipt(r, body, opts) {
     }
     if (cancelled) return;
     if (opts.speed > 0) await wait(380);
+    else if (opts.slam) await wait(450); // handed over: let it land, then stamp it
+    if (cancelled) return;
     opts.stampEl.hidden = false;
-    if (opts.speed > 0) {
+    if (opts.speed > 0 || opts.slam) {
       opts.stampEl.classList.add("slam");
       opts.paper.classList.remove("thunk");
       void opts.paper.offsetWidth;
@@ -145,7 +209,7 @@ export async function receiptPicture(r) {
   for (const l of receiptLines(r)) {
     const cls = l.cls.split(" ");
     const has = (c) => cls.includes(c);
-    const size = has("head") ? 19 : has("big") ? 21 : has("small") ? 12.5 : has("total") ? 18 : 14.5;
+    const size = has("head") ? 19 : has("big") ? 17.5 : has("small") ? 12.5 : has("total") ? 18 : 14.5;
     const lh = Math.round(size * 1.38);
     const bold = has("head") || has("house") || has("total");
     const indent = has("indent") ? 14 : 0;
@@ -161,9 +225,9 @@ export async function receiptPicture(r) {
       y += lh;
       continue;
     }
-    const font = has("big") ? `800 ${size}px 'Bricolage Grotesque', sans-serif` : mono(bold ? 700 : 400, size);
+    const font = mono(bold || has("big") ? 700 : 400, size);
     const center = has("center") || has("head") || has("big");
-    for (const t of wrap(l.text, font, inner - indent)) {
+    for (const t of wrap(has("big") ? l.text.toUpperCase() : l.text, font, inner - indent)) {
       ops.push({ kind: "text", y, font, text: t, x: center ? W / 2 : pad + indent, center });
       y += has("big") ? Math.round(size * 1.15) : lh;
     }
