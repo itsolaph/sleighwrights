@@ -25,6 +25,8 @@ export class Controls {
     this.wasHeld = false;
     this.buzzAt = 0;
     this.usedKeys = false;
+    this.keyUsed = { reins: false, brake: false }; // has this seat's own key been pressed yet?
+    this.side = 0; // which side of centre the rein grip was on, for the haptic tick
     this.last = { r: 0, b: 0, at: 0 };
     this.painted = { r: NaN, b: NaN, h: 0 };
     this.bind();
@@ -62,10 +64,12 @@ export class Controls {
       if (["KeyW", "KeyS", "ArrowUp", "ArrowDown"].includes(k)) {
         this.keys.add(k);
         this.usedKeys = true;
+        if (this.seat === "reins" && this.enabled) this.keyUsed.reins = true;
         e.preventDefault();
       } else if (k === "Space") {
         this.keyBrake = true;
         this.usedKeys = true;
+        if (this.seat === "brake" && this.enabled) this.keyUsed.brake = true;
         e.preventDefault();
       }
     });
@@ -128,6 +132,12 @@ export class Controls {
     if (this.seat === "reins") {
       if (this.dragging && active) {
         this.r = this.dragR;
+        // a small tick under the thumb each time the grip passes the middle
+        const side = this.r > 0.08 ? 1 : this.r < -0.08 ? -1 : 0;
+        if (side !== this.side) {
+          if (side === 0 && canVibrate) navigator.vibrate(8);
+          this.side = side;
+        }
       } else {
         const up = this.keys.has("KeyW") || this.keys.has("ArrowUp");
         const down = this.keys.has("KeyS") || this.keys.has("ArrowDown");
