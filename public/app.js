@@ -3,14 +3,16 @@ import { Scene, nextTarget } from "./js/scene.js";
 import { Controls } from "./js/controls.js";
 import { drawQR } from "./js/qr.js";
 import { cutAll } from "./js/paper.js";
-import { printReceipt, receiptPicture } from "./js/receipt.js";
+import { printDuration, printReceipt, receiptPicture } from "./js/receipt.js";
 import * as audio from "./js/audio.js";
+import { drawSpeedDial, landingGauge } from "./js/dial.js";
 
 const $ = (id) => document.getElementById(id);
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const coarse = matchMedia("(pointer: coarse)").matches;
 const canVibrate = "vibrate" in navigator;
-const buzz = (p) => canVibrate && !reducedMotion && navigator.vibrate(p);
+// vibration needs a tap first; a shared receipt link opened cold just stays quiet
+const buzz = (p) => canVibrate && !reducedMotion && (navigator.userActivation?.hasBeenActive ?? true) && navigator.vibrate(p);
 
 const ELF_NAMES = ["Pip", "Juniper", "Tinsel", "Bramble", "Clementine", "Fennel", "Holly", "Marzipan", "Nutmeg", "Quill", "Sprocket", "Thimble", "Wick", "Ember", "Pudding", "Clove"];
 const FLIGHT_LIMIT = 75;
@@ -87,7 +89,39 @@ function setView(v) {
   stage.dataset.view = v;
   $("hud").hidden = v !== "flight";
   scene.setView(v);
+  queueAvoid();
 }
+
+// Text that sits straight on the sky: stars and snow keep off it.
+const AVOID = {
+  start: ".title, .pitch, .flying-as, .name-ink, .launch .note, .invited, .minor-links, .launch-invited .ink-link, .error-slip",
+  flight: ".clock, .countdown-n, .spectate-control p",
+};
+let avoidQueued = false;
+function queueAvoid() {
+  if (avoidQueued) return;
+  avoidQueued = true;
+  requestAnimationFrame(() => {
+    avoidQueued = false;
+    const sel = AVOID[view] ?? "";
+    const canvas = $("scene").getBoundingClientRect();
+    const rects = [];
+    for (const el of document.querySelectorAll(sel)) {
+      if (!el.getClientRects().length || el.closest("[hidden]")) continue;
+      // each line of text, not the whole box, so the sky around short lines keeps its stars
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const parts = [...range.getClientRects()].filter((r) => r.width > 2);
+      for (const r of parts.length ? parts : [el.getBoundingClientRect()]) {
+        rects.push({ l: r.left - canvas.left - 8, r: r.right - canvas.left + 8, t: r.top - canvas.top - 8, b: r.bottom - canvas.top + 8 });
+      }
+    }
+    scene.setAvoid(rects);
+  });
+}
+addEventListener("resize", queueAvoid);
+document.fonts?.ready.then(queueAvoid);
+$("start").addEventListener("scroll", queueAvoid, { passive: true });
 
 // ---------- controls ----------
 
@@ -98,6 +132,17 @@ const controls = new Controls({
   ropes: [$("rope-a"), $("rope-b")],
   pedal: $("pedal"),
 });
+
+// A laptop steers with the keys, so the rein panel stays off the town. Any
+// touch or pen on the screen brings the on-screen controls back.
+const control = $("control");
+control.dataset.input = coarse ? "touch" : "keys";
+addEventListener("pointerdown", (e) => {
+  if (e.pointerType !== "mouse" && control.dataset.input !== "touch") {
+    control.dataset.input = "touch";
+    controls.painted.r = NaN; // the track has a size now: redraw the ropes
+  }
+}, { capture: true });
 
 // ---------- sound ----------
 
@@ -126,6 +171,7 @@ const startError = $("start-error");
 function showStartError(msg) {
   startError.textContent = msg;
   startError.hidden = !msg;
+  queueAvoid();
 }
 
 $("btn-create").addEventListener("click", () => {
@@ -157,6 +203,7 @@ async function joinRoom(c, wantSeat) {
   showStartError("");
   try {
     const res = await fetch(`/api/room/${c}`);
+    if (res.status === 429) return showStartError("That's a lot of codes in a row. Wait a minute, then try again.");
     if (!res.ok) return showStartError(`There's no flight called ${c} right now. Check the code on the other screen.`);
   } catch {
     return showStartError("Couldn't reach the server. Check your connection and try again.");
@@ -179,6 +226,7 @@ if (params.get("room")) {
   $("btn-take-brake").addEventListener("click", () => joinRoom(c, asSeat));
   $("btn-watch").addEventListener("click", () => joinRoom(c, "spectator"));
   if (asSeat === "spectator") $("btn-watch").hidden = true;
+  queueAvoid();
 }
 
 // board: top five pairs, or solo flights
@@ -207,8 +255,18 @@ function paintBoard() {
     li.title = `${b.clean} clean, ${b.time.toFixed(1)} s`;
     return li;
   }));
-  $("board-empty").textContent = boardTab === "pairs" ? "No pairs yet tonight. Yours could be the first." : "No solo flights yet tonight.";
-  $("board-empty").hidden = rows.length > 0;
+  const empty = $("board-empty");
+  const [head, sub] = boardTab === "pairs"
+    ? ["No pairs have landed tonight.", "Be the first crew on the board."]
+    : ["No solo runs tonight.", "The autopilot is waiting for you."];
+  const strong = document.createElement("strong");
+  strong.textContent = head;
+  const span = document.createElement("span");
+  span.textContent = sub;
+  empty.replaceChildren(strong, span);
+  empty.hidden = rows.length > 0;
+  $("board-list").hidden = rows.length === 0;
+  queueAvoid();
 }
 for (const b of document.querySelectorAll(".board-tab")) {
   b.addEventListener("click", () => {
@@ -253,7 +311,7 @@ link.addEventListener("welcome", ({ detail: m }) => {
   hideBanner();
   if (m.restored) moment("New server, same sleigh. Carry on.");
   if (!m.receipt && $("receipt").open) $("receipt").close();
-  if (m.receipt) showReceipt(m.receipt, { readOnly: false, speed: 0 });
+  if (m.receipt) showReceipt(m.receipt, { readOnly: false, speed: 0, mode: "handed" });
 });
 
 link.addEventListener("seat", ({ detail: m }) => {
@@ -395,10 +453,13 @@ function paintHud(s) {
       num.textContent = n;
       const hint = document.createElement("span");
       hint.className = "countdown-hint";
+      // with keys, the how-to is the paper note hanging by the sleigh; don't say it twice
+      const keys = control.dataset.input === "keys";
       hint.textContent = seat === "reins"
-        ? (coarse ? "Drag the grip up to climb, down to dive" : "W to climb, S to dive")
-        : seat === "brake" ? (coarse ? "Hold the lever to slow down and drop" : "Hold Space to slow down and drop") : "Here they go";
+        ? (keys ? "Get ready to steer" : "Drag the grip up to climb, down to dive")
+        : seat === "brake" ? (keys ? "Get ready to brake" : "Hold the lever to slow down and drop") : "Here they go";
       cd.replaceChildren(num, hint);
+      queueAvoid();
     }
   } else {
     cd.hidden = true;
@@ -625,6 +686,8 @@ $("btn-save-receipt").addEventListener("click", async (e) => {
 
 let ending = null;
 let printing = null;
+let handOver = null;
+const printingNote = $("printing-note");
 function startEnding(reason) {
   if (ending) return;
   ending = { reason, ready: performance.now() + (reason === "done" ? (reducedMotion ? 700 : 2500) : 1000) };
@@ -638,51 +701,75 @@ function startEnding(reason) {
   }
   setTimeout(tryReceipt, ending.ready - performance.now() + 10);
 }
+
+/** The brake player's phone is the receipt printer. With the autopilot on the brake, the reins screen prints. */
+function printerFor(r) {
+  const brake = r.crew?.find((c) => c.seat === "brake" && c.name !== "Autopilot");
+  const reins = r.crew?.find((c) => c.seat === "reins");
+  return brake ? { seat: "brake", name: brake.name, thing: "phone" } : { seat: "reins", name: reins?.name ?? "the reins", thing: "screen" };
+}
+
 function tryReceipt() {
   if (!pendingReceipt || !ending || performance.now() < ending.ready) return;
   const r = pendingReceipt;
   pendingReceipt = null;
-  showReceipt(r, { readOnly: false, speed: reducedMotion ? 0 : 85 });
+  const speed = reducedMotion ? 0 : 85;
+  const printer = printerFor(r);
+  if (seat === printer.seat) {
+    showReceipt(r, { readOnly: false, speed, mode: "print" });
+    return;
+  }
+  // another device is printing it: keep the party going here, then it gets handed over
+  printingNote.textContent = `${printer.name}'s ${printer.thing} is printing the receipt`;
+  printingNote.hidden = false;
+  announce(printingNote.textContent);
+  clearTimeout(handOver);
+  handOver = setTimeout(() => {
+    printingNote.hidden = true;
+    showReceipt(r, { readOnly: false, speed: 0, mode: "handed", slam: true });
+  }, printDuration(r, speed));
 }
 function endFlightUI() {
   ending = null;
   pendingReceipt = null;
+  clearTimeout(handOver);
+  printingNote.hidden = true;
   delete stage.dataset.ending;
   scene.quiet = false;
   printing?.cancel();
   if ($("receipt").open) $("receipt").close();
 }
 
-function showReceipt(r, { readOnly, speed }) {
+function showReceipt(r, { readOnly, speed, mode = "print", slam = false }) {
   lastReceipt = r;
   const dlg = $("receipt");
+  dlg.dataset.mode = mode;
   $("btn-again").hidden = readOnly;
   $("btn-own").hidden = !readOnly;
-  const keys = dlg.querySelector(".printer-keys");
-  keys.toggleAttribute("data-busy", speed > 0);
+  const stub = $("stub");
+  stub.toggleAttribute("data-busy", speed > 0);
   openDialog(dlg);
   cutAll(dlg);
+  dlg.scrollTop = 0;
   printing?.cancel();
   const led = $("printer-led");
-  led.toggleAttribute("data-on", true);
-  const printer = dlg.querySelector(".printer");
+  led.toggleAttribute("data-on", speed > 0);
   printing = printReceipt(r, $("slip-body"), {
     stampEl: $("stamp"), wordEl: $("stamp-word"), noteEl: $("stamp-note"),
-    paper: $("slip"), scroller: dlg, speed,
+    paper: $("slip"), scroller: dlg, speed, slam,
     onLine: () => {
+      // each line out of the printer: a click and a tick under your fingers
       audio.printerLine();
-      printer.classList.remove("buzz");
-      void printer.offsetWidth;
-      printer.classList.add("buzz");
+      buzz(7);
     },
     onStamp: (grade) => {
-      if (speed > 0) {
+      if (speed > 0 || slam) {
         audio.stamp();
         buzz(40);
       }
       led.toggleAttribute("data-on", false);
-      dlg.scrollTop = dlg.scrollHeight;
-      keys.toggleAttribute("data-busy", false);
+      stub.toggleAttribute("data-busy", false);
+      requestAnimationFrame(() => dlg.scrollTo({ top: dlg.scrollHeight, behavior: speed > 0 && !reducedMotion ? "smooth" : "instant" }));
       announce(`Receipt printed. ${grade.stamp}. ${grade.note}`);
       (readOnly ? $("btn-own") : $("btn-again")).focus({ preventScroll: true });
     },
@@ -716,7 +803,7 @@ if (params.get("receipt")) {
   fetch(`/api/receipt/${id}`).then(async (res) => {
     if (!res.ok) throw new Error();
     const { receipt } = await res.json();
-    showReceipt(receipt, { readOnly: true, speed: reducedMotion ? 0 : 40 });
+    showReceipt(receipt, { readOnly: true, speed: reducedMotion ? 0 : 40, mode: "print" });
   }).catch(() => showStartError("That receipt couldn't be found. It may be from a flight that was never saved."));
 }
 
@@ -755,9 +842,10 @@ function frame(now) {
     }
   }
   const local = seat === "reins" ? { r: controls.r } : seat === "brake" ? { b: controls.b } : {};
-  // first approach: a small paper hint by the sleigh, gone after the first roof
-  scene.hint = !coarse && snap && snap.ph === "flying" && landedThisFlight === 0 && snap.t < 14 && !ending
-    ? seat === "reins" ? "W / S or arrows" : seat === "brake" ? "Hold Space to brake" : null
+  // a small paper note by the sleigh until this seat's key is first pressed; then it falls away
+  const keysSeat = control.dataset.input === "keys" && (seat === "reins" || seat === "brake");
+  scene.hint = keysSeat && snap && (snap.ph === "flying" || snap.ph === "countdown") && !controls.keyUsed[seat] && !ending
+    ? seat === "reins" ? "W to climb, S to dive" : "Hold Space to brake"
     : null;
   scene.frame(now, snap, local);
   if (seat === "brake" && snap) paintGauge(snap);
@@ -769,15 +857,25 @@ function frame(now) {
 }
 requestAnimationFrame(frame);
 
-// brake instruments: distance to the next roof and landing speed
+// brake instruments: the approach ribbon, the landing dial, and what the reins are doing
 const gauge = $("gauge");
-const approach = gauge.querySelector(".approach");
-const speedo = gauge.querySelector(".speedo");
+const ribbon = gauge.querySelector(".ribbon");
+const dialCanvas = $("dial");
+const dialCtx = dialCanvas.getContext("2d");
+const reinTell = $("rein-tell");
 new ResizeObserver(() => {
-  approach.style.setProperty("--track", `${Math.max(0, approach.clientWidth - 8 - 30 - 34)}px`);
-  speedo.style.setProperty("--speedo-w", `${speedo.clientWidth}px`);
-}).observe(gauge);
-const gaugeLast = { pos: -1, needle: -1, zone: "", text: "" };
+  ribbon.style.setProperty("--track", `${Math.max(0, ribbon.clientWidth - 44 - 30 - 30)}px`);
+}).observe(ribbon);
+const dialSize = { w: 0, h: 0, dpr: 1 };
+new ResizeObserver(() => {
+  dialSize.dpr = Math.min(2, devicePixelRatio || 1);
+  dialSize.w = dialCanvas.clientWidth;
+  dialSize.h = dialCanvas.clientHeight;
+  dialCanvas.width = Math.round(dialSize.w * dialSize.dpr);
+  dialCanvas.height = Math.round(dialSize.h * dialSize.dpr);
+  gaugeLast.dial = "";
+}).observe(dialCanvas);
+const gaugeLast = { pos: -1, dial: "", text: "", tell: "" };
 function paintGauge(s) {
   const target = nextTarget(world, s);
   let pos = 1;
@@ -786,21 +884,36 @@ function paintGauge(s) {
     const p = world.houses[target].patch;
     const dist = ((p.x0 + p.x1) / 2 - s.x) * s.d;
     pos = Math.min(1, Math.max(0, 1 - dist / 900));
-    text = s.ph === "unloading" ? "Unloading the gift" : s.ph === "countdown" ? "Next roof" : dist > 40 ? `Next roof in ${Math.round(dist / 10)} m` : "Over the roof now";
-  }
-  let zone = "idle";
-  let needle = 0;
-  if (s.ph === "flying") {
-    const bad = Math.max(Math.abs(s.vx) / 100, Math.max(0, -s.vy) / 90);
-    needle = Math.min(1, bad / 2);
-    zone = bad < 0.6 ? "feather" : bad < 1 ? "safe" : "fast";
+    text = s.ph === "unloading" ? "Unloading the gift" : s.ph === "countdown" ? "Next roof coming up" : dist > 40 ? `Next roof in ${Math.round(dist / 10)} m` : "Over the roof now";
   }
   pos = Math.round(pos * 200) / 200;
-  needle = Math.round(needle * 200) / 200;
-  if (pos !== gaugeLast.pos) approach.style.setProperty("--pos", String((gaugeLast.pos = pos)));
-  if (needle !== gaugeLast.needle) speedo.style.setProperty("--needle", String((gaugeLast.needle = needle)));
-  if (zone !== gaugeLast.zone) gauge.dataset.zone = gaugeLast.zone = zone;
+  if (pos !== gaugeLast.pos) ribbon.style.setProperty("--pos", String((gaugeLast.pos = pos)));
   if (text !== gaugeLast.text) $("approach-text").textContent = gaugeLast.text = text;
+  // the dial: same instrument as the one by the sleigh on the reins screen
+  const g = s.ph === "flying" ? landingGauge(s.vx, s.vy) : { u: 0, zone: null };
+  const key = `${Math.round(g.u * 300)}|${g.zone}`;
+  if (key !== gaugeLast.dial && dialSize.w) {
+    gaugeLast.dial = key;
+    const { w, h, dpr } = dialSize;
+    dialCtx.setTransform(1, 0, 0, 1, 0, 0);
+    dialCtx.clearRect(0, 0, dialCanvas.width, dialCanvas.height);
+    dialCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const R = Math.min(w / 2 - 6, (h - 6) / 1.48);
+    drawSpeedDial(dialCtx, w / 2, R + 4, { R, u: g.u, zone: g.zone, labels: true, word: g.zone ? undefined : "Landing speed" });
+    gauge.dataset.zone = g.zone ?? "idle";
+  }
+  // partner presence: is the other seat climbing or diving?
+  const who = s.seats.reins;
+  const r = s.r ?? 0;
+  const dir = !who ? "none" : r > 0.25 ? "up" : r < -0.25 ? "down" : "level";
+  const tell = `${who}|${dir}`;
+  if (tell !== gaugeLast.tell) {
+    gaugeLast.tell = tell;
+    reinTell.dataset.r = dir;
+    $("rein-tell-who").textContent = who ? `${who} on the reins` : "Reins";
+    $("rein-tell-word").textContent = { up: "Climbing", down: "Diving", level: "Holding level", none: "Nobody yet" }[dir];
+    reinTell.style.setProperty("--tilt-r", String(dir === "up" ? -4 : dir === "down" ? 4 : 0));
+  }
 }
 
 function handleEvent(e, snap) {

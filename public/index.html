@@ -159,23 +159,23 @@
             <svg class="rein-ropes" aria-hidden="true" focusable="false"><path id="rope-a" class="rope"/><path id="rope-b" class="rope"/></svg>
             <span class="rein-brand up" aria-hidden="true">Climb</span>
             <span class="rein-brand down" aria-hidden="true">Dive</span>
-            <span class="rein-grip" id="rein-thumb"><span class="rein-stitch"></span></span>
+            <span class="rein-grip" id="rein-thumb"><span class="rein-stitch"></span><span class="rein-print"><span>Drag up to climb</span><span>Down to dive</span></span></span>
           </div>
           <p class="key-hint">W and S, or the arrow keys</p>
         </div>
 
         <div class="brake-control" id="brake-control" hidden>
           <div class="gauge" id="gauge" data-zone="idle" aria-hidden="true">
-            <div class="approach">
-              <span class="approach-text" id="approach-text">Next roof</span>
-              <svg class="approach-house" viewBox="0 0 24 22"><path d="M2 21 V9 L12 2 L22 9 V21 Z"/><rect x="9" y="13" width="6" height="8"/></svg>
-              <span class="approach-sleigh" id="approach-sleigh"><svg viewBox="0 0 30 14"><path d="M3 2 C9 -1 20 -1 26 3 L24 9 L5 9 Z" fill="#C8102E"/><path d="M0 12 L27 12 C30 12 30 8 29 6" fill="none" stroke="#FFCF70" stroke-width="2"/></svg></span>
+            <div class="ribbon">
+              <span class="ribbon-text" id="approach-text">Next roof</span>
+              <span class="ribbon-road">
+                <span class="ribbon-house"><svg viewBox="0 0 30 26"><path class="rh-shadow" d="M4 25 V11 L15 3 L26 11 V25 Z" transform="translate(1.5 1.5)"/><path class="rh-wall" d="M4 25 V11 L15 3 L26 11 V25 Z"/><path class="rh-roof" d="M1 12 L15 1.5 L29 12 L26 13.5 L15 5.5 L4 13.5 Z"/><rect class="rh-window" x="12" y="15" width="6" height="6"/></svg></span>
+                <span class="ribbon-sleigh" id="approach-sleigh"><svg viewBox="0 0 34 18"><path class="rs-shadow" d="M4 3 C11 0 22 0 29 4 L27 11 L6 11 Z M1 14 L29 14 C32 14 33 10 32 8 L33 8 C34 12 32 16 29 16 L1 16 Z" transform="translate(1.5 1.5)"/><path class="rs-body" d="M4 3 C11 0 22 0 29 4 L27 11 L6 11 Z"/><path class="rs-runner" d="M1 14 L29 14 C32 14 33 10 32 8 L33 8 C34 12 32 16 29 16 L1 16 Z"/></svg></span>
+              </span>
             </div>
-            <div class="speedo">
-              <span class="speedo-zone" data-z="feather">Feather</span>
-              <span class="speedo-zone" data-z="safe">Safe</span>
-              <span class="speedo-zone" data-z="fast">Too fast</span>
-              <span class="speedo-needle" id="speedo-needle"></span>
+            <div class="instruments">
+              <canvas class="dial" id="dial"></canvas>
+              <p class="rein-tell" id="rein-tell" data-r="level"><span class="rein-tell-who" id="rein-tell-who">Reins</span><span class="rein-tell-word" id="rein-tell-word">holding level</span></p>
             </div>
           </div>
           <button type="button" class="lever" id="pedal" aria-label="Brake. Press and hold.">
@@ -254,31 +254,38 @@
     <div class="countdown" id="countdown" aria-hidden="true" hidden></div>
   </main>
 
-  <!-- Receipt: prints out of a little machine -->
-  <dialog id="receipt" class="printer-dialog" aria-labelledby="receipt-title">
+  <!-- Receipt: on the brake player's phone it prints out of the top of the screen -->
+  <dialog id="receipt" class="printer-dialog" aria-labelledby="receipt-title" data-mode="print">
+    <div class="printer-mouth" aria-hidden="true">
+      <span class="printer-name">Sleighwrights receipt printer</span>
+      <span class="printer-led" id="printer-led"></span>
+    </div>
     <div class="printout">
       <article class="thermal" id="slip">
         <h2 id="receipt-title" class="visually-hidden">Landing receipt</h2>
         <div id="slip-body" class="thermal-body"></div>
         <div class="stamp" id="stamp" hidden><span class="stamp-word" id="stamp-word"></span><span class="stamp-note" id="stamp-note"></span></div>
       </article>
-    </div>
-    <div class="printer">
-      <div class="printer-slot" aria-hidden="true"><span class="printer-led" id="printer-led"></span></div>
-      <div class="printer-keys">
-        <button type="button" class="ticket small" id="btn-again"><span class="ticket-main">Fly again</span></button>
-        <a class="ticket small" id="btn-own" href="/" hidden><span class="ticket-main">Start your own flight</span></a>
-        <span class="copy">
-          <button type="button" class="stamp-btn small" id="btn-copy-receipt">Copy link</button>
-          <span class="tip" role="status"></span>
-        </span>
-        <span class="copy">
-          <button type="button" class="stamp-btn small" id="btn-save-receipt">Save picture</button>
-          <span class="tip" role="status"></span>
-        </span>
+      <div class="stub" id="stub">
+        <p class="stub-tear" aria-hidden="true">tear here</p>
+        <div class="printer-keys">
+          <button type="button" class="ticket small" id="btn-again"><span class="ticket-main">Fly again</span></button>
+          <a class="ticket small" id="btn-own" href="/" hidden><span class="ticket-main">Start your own flight</span></a>
+          <span class="copy">
+            <button type="button" class="stamp-btn small" id="btn-copy-receipt">Copy link</button>
+            <span class="tip" role="status"></span>
+          </span>
+          <span class="copy">
+            <button type="button" class="stamp-btn small" id="btn-save-receipt">Save picture</button>
+            <span class="tip" role="status"></span>
+          </span>
+        </div>
       </div>
     </div>
   </dialog>
+
+  <!-- On the other screens while the brake phone prints -->
+  <p class="printing-note" id="printing-note" role="status" hidden></p>
 
   <!-- How it works -->
   <dialog id="how" class="sheet paper" aria-labelledby="how-title" closedby="any">

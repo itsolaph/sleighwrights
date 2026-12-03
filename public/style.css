@@ -220,7 +220,10 @@ button { touch-action: manipulation; }
 .title-word { display: inline-block; white-space: nowrap; }
 .title .cut {
   display: inline-block;
-  text-shadow: 2px 4px 0 var(--shadow);
+  /* letters cut from card: a pale edge for the card's thickness, then a hard shadow on the sky */
+  text-shadow:
+    1px 1px 0 #C9D1E3, 2px 2px 0 #C9D1E3, 3px 3px 0 #B4BDD3,
+    5px 7px 0 rgb(6 12 28 / 0.55);
   transform: translateY(var(--dy, 0)) rotate(var(--rot, 0deg));
 }
 
@@ -267,7 +270,7 @@ button { touch-action: manipulation; }
 .name-ink:hover { border-bottom-style: solid; }
 .name-ink:focus-visible { outline-offset: 4px; }
 .launch-new, .launch-invited { display: grid; gap: 0.55rem; justify-items: start; }
-.note { font-size: 0.95rem; color: rgb(244 246 250 / 0.85); text-shadow: 0 1px 0 rgb(0 0 0 / 0.3); }
+.note { font-size: 0.95rem; color: rgb(244 246 250 / 0.85); text-shadow: 0 1px 0 rgb(0 0 0 / 0.3); text-wrap: balance; }
 .invited { font-size: 1.15rem; font-weight: 700; max-width: 24rem; text-shadow: 0 1px 0 rgb(0 0 0 / 0.3); }
 .minor-links { display: flex; gap: 1.4rem; flex-wrap: wrap; font-size: 0.95rem; }
 
@@ -329,7 +332,12 @@ button { touch-action: manipulation; }
 .board-list li::before { content: counter(rank); font-weight: 700; }
 .board-list .crew-names { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .board-list .score { font-family: var(--mono); font-weight: 700; font-variant-numeric: tabular-nums; }
-.board-empty { font-size: 0.9rem; text-align: center; padding: 0.4rem 0; }
+.board-empty {
+  display: grid; gap: 0.25rem; justify-items: center; text-align: center;
+  padding: 0.5rem 0.3rem 0.3rem; border-top: 1px dashed rgb(58 37 18 / 0.35);
+}
+.board-empty strong { font-family: var(--display); font-weight: 800; font-size: 1.08rem; line-height: 1.15; text-wrap: balance; }
+.board-empty span { font-size: 0.92rem; }
 
 /* ============ HUD ============ */
 
@@ -417,8 +425,21 @@ button { touch-action: manipulation; }
 .tag-no { display: block; font-family: var(--display); font-weight: 800; font-size: 0.98rem; }
 .tag-street { font-family: var(--body); font-weight: 700; font-size: 0.85rem; }
 .tag-state { display: block; }
-.tag[data-state="next"]::before { background: var(--grain), var(--gold); }
+/* only the next roof shouts: full size and lit. Later roofs wait small and dim;
+   done roofs are punched like a used ticket and carry their grade stamp. */
+.tag { transition: scale 0.25s ease-out, opacity 0.25s; }
+.tag[data-state="next"] { scale: 1.08; z-index: 1; }
+.tag[data-state="next"]::before { background: var(--grain), var(--gold); box-shadow: inset 0 0 0 2px rgb(58 37 18 / 0.35); }
 .tag[data-state="next"] .tag-state { font-weight: 700; }
+.tag[data-state="waiting"] { scale: 0.84; opacity: 0.62; }
+.tag[data-state="clean"], .tag[data-state="bumpy"], .tag[data-state="missed"] { scale: 0.9; }
+.tag[data-state="clean"]::before, .tag[data-state="bumpy"]::before, .tag[data-state="missed"]::before {
+  background: var(--grain), #B79770;
+  /* a conductor's punch bitten out of the top edge */
+  -webkit-mask: radial-gradient(circle 6px at 62% 0, #0000 96%, #000);
+  mask: radial-gradient(circle 6px at 62% 0, #0000 96%, #000);
+}
+.tag[data-state="clean"] .tag-no, .tag[data-state="bumpy"] .tag-no, .tag[data-state="missed"] .tag-no { text-decoration: line-through 2px rgb(58 37 18 / 0.55); }
 .tag-stamp {
   position: absolute; right: 5px; bottom: 3px; rotate: -8deg;
   padding: 0 0.3em; border: 2px solid currentColor;
@@ -428,7 +449,7 @@ button { touch-action: manipulation; }
 .tag-stamp:empty { display: none; }
 .tag[data-touch="feather"] .tag-stamp { color: #1F5E4F; }
 .tag[data-touch="firm"] .tag-stamp { color: #2C3F66; }
-.tag[data-state="missed"] { opacity: 0.72; }
+.tag[data-state="missed"] { opacity: 0.8; }
 @media (prefers-reduced-motion: no-preference) {
   .tag.stamped .tag-stamp { animation: slam 0.28s cubic-bezier(.2,1.6,.4,1) both; }
   .tag[data-state="next"] { animation: sway 3.2s ease-in-out infinite; }
@@ -514,86 +535,101 @@ button { touch-action: manipulation; }
 }
 .tip:not(:empty) { opacity: 1; }
 
-/* ---------- the footboard: reins or the brake lever ---------- */
+/* ---------- the footboard: a cardboard stand at the front of the diorama ---------- */
 
 .footboard {
   position: absolute; right: var(--pad); bottom: var(--pad);
   display: grid; justify-items: center;
-  padding: 14px 16px 12px;
+  padding: 16px 16px 12px;
   isolation: isolate; filter: drop-shadow(var(--lift)); rotate: -0.6deg;
+  color: var(--kraft-ink);
 }
-.footboard::before { /* desktop: a dark card plate, so the control never sits on a building */
+.footboard::before { /* corrugated board, cut by hand */
   content: ""; position: absolute; inset: 0; z-index: -1;
-  background: var(--grain), linear-gradient(180deg, #3A4D7E, #24335A);
-  box-shadow: inset 0 0 0 2px rgb(244 246 250 / 0.28);
+  background:
+    var(--grain), var(--mottle),
+    linear-gradient(180deg, rgb(255 236 200 / 0.18), transparent 30%),
+    var(--kraft);
+  box-shadow: inset 0 0 0 1.5px rgb(58 37 18 / 0.35);
   clip-path: polygon(0.6% 2%, 30% 0, 70% 1%, 99.4% 0, 100% 50%, 99.3% 99%, 60% 100%, 25% 99.2%, 0 100%, 0.5% 48%);
 }
 .footboard[data-seat="spectator"]::before { display: none; }
+.footboard[data-seat="spectator"] { color: var(--snow); filter: none; }
+/* a laptop on the reins steers with the keys: no panel over the town.
+   It comes back the moment someone touches the screen. */
+.footboard[data-seat="reins"][data-input="keys"] { display: none; }
 
-/* brake instruments: how far to the roof, and how fast you're coming in */
-.gauge { width: 100%; display: grid; gap: 8px; margin-bottom: 10px; }
-.approach {
-  position: relative; height: 38px; border-radius: 6px; padding: 4px 12px;
-  background: #0F1830; box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.6), 0 1px 0 rgb(255 255 255 / 0.08);
+/* brake instruments: a paper ribbon for the approach, the dial, the reins */
+.gauge { width: 100%; display: grid; gap: 6px; margin-bottom: 8px; }
+.ribbon {
+  position: relative; isolation: isolate; height: 52px; margin-inline: 4px;
+  color: var(--card-ink); rotate: -0.5deg;
+  filter: drop-shadow(1.5px 2.5px 0 rgb(58 37 18 / 0.45));
   --pos: 0;
 }
-.approach::before { /* the street, dashed */
-  content: ""; position: absolute; left: 10px; right: 36px; top: 50%; border-top: 2px dashed rgb(244 246 250 / 0.22);
+.ribbon::before { /* cream ribbon with swallowtail ends */
+  content: ""; position: absolute; inset: 0; z-index: -1;
+  background: var(--grain), var(--card);
+  clip-path: polygon(0 0, 100% 0, 97% 50%, 100% 100%, 0 100%, 3% 50%);
 }
-.approach-text {
-  position: absolute; left: 12px; top: 5px; font-size: 0.68rem; font-weight: 700; color: rgb(244 246 250 / 0.82);
-  white-space: nowrap;
+.ribbon-text {
+  position: absolute; left: 22px; top: 4px;
+  font-family: var(--display); font-weight: 800; font-size: 0.9rem; white-space: nowrap;
 }
-.approach-house { position: absolute; right: 8px; bottom: 5px; width: 22px; height: 20px; }
-.approach-house path { fill: var(--gold); }
-.approach-house rect { fill: #0F1830; }
-.approach-sleigh {
-  position: absolute; left: 8px; bottom: 4px; width: 30px; height: 14px;
-  translate: calc(var(--pos) * (var(--track, 240px))) 0;
+.ribbon-road { position: absolute; left: 22px; right: 22px; bottom: 6px; height: 20px; }
+.ribbon-road::before { /* the street, printed in ink */
+  content: ""; position: absolute; left: 0; right: 0; bottom: 2px; height: 2px; background: rgb(42 42 60 / 0.55);
 }
-.approach-sleigh svg { display: block; width: 100%; height: 100%; }
-.speedo {
-  position: relative; display: grid; grid-template-columns: 3fr 2fr 5fr; height: 30px;
-  border-radius: 6px; overflow: hidden; box-shadow: inset 0 0 0 2px rgb(0 0 0 / 0.35);
-  --needle: 0;
+.ribbon-house { position: absolute; right: 0; bottom: 2px; width: 26px; height: 22px; }
+.ribbon-sleigh {
+  position: absolute; left: 0; bottom: 3px; width: 30px; height: 16px;
+  translate: calc(var(--pos) * var(--track, 220px)) 0;
 }
-.speedo-zone {
-  display: grid; place-items: center; font-size: 0.75rem; font-weight: 700; white-space: nowrap;
-  position: relative; isolation: isolate; color: var(--snow);
+.ribbon svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.rh-shadow, .rs-shadow { fill: rgb(58 37 18 / 0.45); }
+.rh-wall { fill: var(--ink-mid); }
+.rh-roof { fill: var(--snow); stroke: var(--ink); stroke-width: 0.8; }
+.rh-window { fill: var(--gold); }
+.rs-body { fill: var(--red); }
+.rs-runner { fill: #D9A93E; }
+
+.instruments { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; }
+.dial { display: block; width: 100%; height: 108px; }
+.rein-tell {
+  position: relative; isolation: isolate; display: grid; justify-items: center;
+  min-width: 7.2rem; padding: 0.45rem 0.6rem 0.5rem; text-align: center;
+  color: var(--kraft-ink); line-height: 1.1;
+  filter: drop-shadow(1.5px 2.5px 0 rgb(58 37 18 / 0.45));
+  rotate: calc(var(--tilt-r, 0) * 1deg); transition: rotate 0.2s ease-out;
 }
-/* only the colour dims when a zone is not live, the words stay readable */
-.speedo-zone::before { content: ""; position: absolute; inset: 0; z-index: -1; opacity: 0.32; transition: opacity 0.12s; }
-.speedo-zone[data-z="feather"]::before { background: #A9D8C0; }
-.speedo-zone[data-z="safe"]::before { background: var(--gold); }
-.speedo-zone[data-z="fast"]::before { background: #E2483A; }
-.gauge[data-zone="feather"] [data-z="feather"],
-.gauge[data-zone="safe"] [data-z="safe"] { color: var(--ink); }
-.gauge[data-zone="fast"] [data-z="fast"] { color: #fff; }
-.gauge[data-zone="feather"] [data-z="feather"]::before,
-.gauge[data-zone="safe"] [data-z="safe"]::before,
-.gauge[data-zone="fast"] [data-z="fast"]::before { opacity: 1; }
-.speedo-needle { /* two pointers, top and bottom, so the label stays readable */
-  position: absolute; top: 0; bottom: 0; left: 0; width: 0;
-  translate: calc(var(--needle) * var(--speedo-w, 280px)) 0;
+.rein-tell::before {
+  content: ""; position: absolute; inset: 0; z-index: -1;
+  background: var(--grain), var(--card);
+  clip-path: polygon(4% 0, 100% 3%, 96% 100%, 0 96%);
 }
-.speedo-needle::before, .speedo-needle::after {
-  content: ""; position: absolute; left: -7px; border: 7px solid transparent;
+.rein-tell-who { font-size: 0.78rem; font-weight: 700; }
+.rein-tell-word { font-family: var(--display); font-weight: 800; font-size: 1.02rem; display: flex; align-items: center; gap: 0.3rem; }
+.rein-tell-word::before { /* a cut-paper arrow: up, down, or a diamond for level */
+  content: ""; width: 12px; height: 12px; background: currentColor;
+  clip-path: polygon(50% 15%, 85% 50%, 50% 85%, 15% 50%);
 }
-.speedo-needle::before { top: 0; border-top: 9px solid var(--ink); border-bottom: 0; }
-.speedo-needle::after { bottom: 0; border-bottom: 9px solid var(--ink); border-top: 0; }
-.gauge[data-zone="idle"] .speedo-needle { opacity: 0.35; }
+.rein-tell[data-r="up"] .rein-tell-word { color: #1F5E4F; }
+.rein-tell[data-r="up"] .rein-tell-word::before { clip-path: polygon(50% 0, 100% 70%, 65% 70%, 65% 100%, 35% 100%, 35% 70%, 0 70%); }
+.rein-tell[data-r="down"] .rein-tell-word { color: #9E0B23; }
+.rein-tell[data-r="down"] .rein-tell-word::before { clip-path: polygon(35% 0, 65% 0, 65% 30%, 100% 30%, 50% 100%, 0 30%, 35% 30%); }
+.rein-tell[data-r="none"] { opacity: 0.7; }
 .key-hint { display: none; }
 
 /* reins: a leather grip on two ropes that run up to the reindeer */
 .reins-control { display: grid; justify-items: center; }
 .rein-track {
-  position: relative; width: 176px; height: 196px;
+  position: relative; width: 200px; height: 196px;
   touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none;
 }
 .rein-track:active { cursor: grabbing; }
 .rein-ropes { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .rope {
-  fill: none; stroke: #D9B98A; stroke-width: 5; stroke-linecap: round;
+  fill: none; stroke: #F1DDB4; stroke-width: 5; stroke-linecap: round;
   stroke-dasharray: 3 3; filter: drop-shadow(1px 2px 0 var(--shadow));
   transition: stroke 0.15s;
 }
@@ -601,18 +637,18 @@ button { touch-action: manipulation; }
 .rein-track::before { /* notches down both sides, like a ratchet */
   content: ""; position: absolute; top: 22px; bottom: 22px; left: 2px; right: 2px;
   background:
-    repeating-linear-gradient(180deg, rgb(244 246 250 / 0.35) 0 2px, transparent 2px 18px) left / 10px 100% no-repeat,
-    repeating-linear-gradient(180deg, rgb(244 246 250 / 0.35) 0 2px, transparent 2px 18px) right / 10px 100% no-repeat;
+    repeating-linear-gradient(180deg, rgb(58 37 18 / 0.45) 0 2px, transparent 2px 18px) left / 10px 100% no-repeat,
+    repeating-linear-gradient(180deg, rgb(58 37 18 / 0.45) 0 2px, transparent 2px 18px) right / 10px 100% no-repeat;
 }
 .rein-brand {
   position: absolute; left: 4px;
   font-family: var(--display); font-weight: 800; font-size: 0.78rem; letter-spacing: 0.08em; text-transform: uppercase;
-  color: rgb(244 246 250 / 0.75); text-shadow: 1px 1px 0 var(--shadow);
+  color: var(--kraft-ink);
 }
 .rein-brand.up { top: 0; }
 .rein-brand.down { bottom: 0; }
 .rein-grip {
-  position: absolute; left: 62%; top: 50%; width: 100px; height: 40px; margin: -20px 0 0 -50px;
+  position: absolute; left: 58%; top: 50%; width: 136px; height: 50px; margin: -25px 0 0 -68px;
   border-radius: 14px;
   background:
     var(--grain),
@@ -623,6 +659,13 @@ button { touch-action: manipulation; }
 .rein-stitch {
   position: absolute; inset: 7px 10px; border-radius: 9px;
   border: 1.5px dashed rgb(243 210 122 / 0.75);
+}
+.rein-print { /* printed on the strap, gold leaf on leather */
+  position: absolute; inset: 0; display: grid; place-content: center; text-align: center;
+  font-family: var(--display); font-weight: 800; font-size: 0.68rem; line-height: 1.15;
+  letter-spacing: 0.06em; text-transform: uppercase; color: #F3D27A;
+  text-shadow: 0 1px 0 rgb(0 0 0 / 0.45);
+  pointer-events: none;
 }
 .rein-grip::before, .rein-grip::after { /* brass rings where the ropes tie on */
   content: ""; position: absolute; top: 50%; width: 14px; height: 14px; margin-top: -7px;
@@ -726,28 +769,55 @@ dialog::backdrop { background: rgb(14 22 42 / 0.72); }
 .d-labels text { font-family: var(--body); font-size: 12px; fill: #4E4A55; text-anchor: middle; }
 
 /* ---------- the receipt printer ---------- */
+/* The paper feeds down out of a slot at the top of the screen. On the brake
+   player's phone that slot is the phone itself; elsewhere the finished receipt
+   is handed over, torn off. */
 
 .printer-dialog {
   position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0;
-  overflow-y: auto; overscroll-behavior: contain;
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--kraft) transparent;
 }
-.printer-dialog[open] { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; padding: 16px 12px max(14px, env(safe-area-inset-bottom)); }
-.printer-dialog::backdrop { background: rgb(12 19 36 / 0.94); }
+.printer-dialog[open] { display: flex; flex-direction: column; align-items: center; padding: 0 12px max(18px, env(safe-area-inset-bottom)); }
+.printer-dialog::backdrop { background: rgb(12 19 36 / 0.9); }
+.printer-dialog[data-mode="handed"]::backdrop { background: rgb(12 19 36 / 0.62); }
+
+.printer-mouth {
+  position: sticky; top: 0; z-index: 2; flex: none;
+  width: min(27rem, calc(100vw - 8px)); height: 34px;
+  display: flex; align-items: center; justify-content: center; gap: 0.6rem;
+  background: linear-gradient(180deg, #2A3352, #1A2038);
+  border-radius: 0 0 12px 12px;
+  box-shadow: 0 5px 0 rgb(6 12 28 / 0.6), inset 0 -2px 0 rgb(255 255 255 / 0.06);
+}
+.printer-mouth::after { /* the slot the paper comes out of */
+  content: ""; position: absolute; left: 1.2rem; right: 1.2rem; bottom: 5px; height: 6px;
+  border-radius: 3px; background: #05070F; box-shadow: inset 0 2px 3px #000;
+}
+.printer-name { font-family: var(--display); font-weight: 700; font-size: 0.68rem; letter-spacing: 0.12em; text-transform: uppercase; color: rgb(244 246 250 / 0.5); margin-bottom: 8px; }
+.printer-led { width: 7px; height: 7px; border-radius: 50%; background: #3A4A3A; margin-bottom: 8px; }
+.printer-led[data-on] { background: #9BE38B; }
+.printer-dialog[data-mode="handed"] .printer-mouth { display: none; }
 
 .printout {
   width: min(23.5rem, calc(100vw - 40px));
-  display: flex; flex-direction: column; justify-content: flex-end;
-  margin-top: auto; /* sits on the printer; scrolls when taller than the screen */
-  margin-bottom: -14px; /* the paper tucks into the slot */
-  position: relative; z-index: 0;
+  margin-top: -10px; /* the paper starts inside the slot */
+  position: relative; z-index: 1;
 }
+.printer-dialog[data-mode="handed"] .printout { margin-top: 18px; }
+@media (prefers-reduced-motion: no-preference) {
+  .printer-dialog[data-mode="handed"][open] .printout { animation: hand-over 0.5s cubic-bezier(.2,.8,.3,1) both; }
+}
+@keyframes hand-over { from { translate: 0 -40px; rotate: -2deg; opacity: 0; } }
+
 .thermal {
   position: relative;
-  padding: 1.6rem 1.25rem 2rem;
+  padding: 1.7rem 1.25rem 1.2rem;
   background: var(--grain), linear-gradient(90deg, rgb(0 0 0 / 0.04), transparent 8%, transparent 92%, rgb(0 0 0 / 0.04)), var(--thermal);
   color: var(--thermal-ink);
   font-family: var(--mono); font-size: 0.95rem; line-height: 1.35;
   filter: drop-shadow(2px 0 0 rgb(0 0 0 / 0.25));
+}
+.printer-dialog[data-mode="handed"] .thermal { /* torn off at the top */
   --tooth: 9px;
   -webkit-mask:
     conic-gradient(from 135deg at top, #0000, #000 1deg 89deg, #0000 90deg) top / calc(var(--tooth) * 2) var(--tooth) repeat-x,
@@ -766,23 +836,24 @@ dialog::backdrop { background: rgb(14 22 42 / 0.72); }
 .tl.rule { color: rgb(43 43 51 / 0.55); white-space: nowrap; overflow: hidden; }
 .tl.row { display: flex; justify-content: space-between; gap: 0.8rem; }
 .tl.row > :first-child { min-width: 0; overflow-wrap: anywhere; }
-.tl.row > :last-child { white-space: nowrap; font-weight: 700; }
+.tl.row > :last-child { white-space: nowrap; font-weight: 700; font-variant-numeric: tabular-nums; }
 .tl.house { font-weight: 700; margin-top: 0.35rem; }
 .tl.indent { padding-left: 1.4ch; }
-.tl.total { font-weight: 700; font-size: 1.2rem; }
+.tl.total { font-weight: 700; font-size: 1.2rem; border-top: 2px solid var(--thermal-ink); margin-top: 0.2rem; padding-top: 0.15rem; }
 .tl.big {
-  font-family: var(--display); font-weight: 800; font-size: 1.45rem; line-height: 1.12;
-  text-align: center; padding: 0.4rem 0.2rem; text-wrap: balance;
+  font-family: var(--mono); font-weight: 700; font-size: 1.28rem; line-height: 1.2;
+  text-align: center; padding: 0.35rem 0.2rem 0.45rem; text-wrap: balance;
+  text-transform: uppercase; letter-spacing: 0.02em;
 }
 .tl.crewline { font-size: 0.9rem; }
 .tl.gap { height: 0.6rem; }
 
 .stamp {
-  position: absolute; right: 0.9rem; bottom: 3.1rem; /* clear of the printer slot even at its tilt */
+  position: absolute; right: 0.9rem; bottom: 1rem;
   display: grid; justify-items: center; gap: 0.1rem;
   padding: 0.35rem 0.7rem 0.4rem;
   border: 4px double currentColor; border-radius: 6px;
-  color: #B3122E; rotate: -11deg;
+  color: #B3122E; rotate: -9deg;
   mix-blend-mode: multiply; opacity: 0.92;
   -webkit-mask: var(--grain), linear-gradient(#000 0 0);
   -webkit-mask-composite: source-out;
@@ -797,35 +868,55 @@ dialog::backdrop { background: rgb(14 22 42 / 0.72); }
 .thermal.thunk { animation: thunk 0.25s ease-out; }
 @keyframes thunk { 30% { translate: 0 3px; } }
 
-.printer {
-  position: relative; z-index: 1;
-  width: min(27rem, calc(100vw - 16px));
-  padding: 0 1rem 0.95rem;
-  background: linear-gradient(180deg, #3B4668, #262E48);
-  border-radius: 14px 14px 18px 18px;
-  box-shadow: 0 6px 0 #151B2E, inset 0 2px 0 rgb(255 255 255 / 0.12);
+/* the tear-off stub: same paper, a row of perforations, the actions on it */
+.stub {
+  position: relative; padding: 0.4rem 0.9rem 1.3rem;
+  background: var(--grain), var(--thermal);
+  filter: drop-shadow(2px 0 0 rgb(0 0 0 / 0.25));
+  --tooth: 9px;
+  -webkit-mask:
+    conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / calc(var(--tooth) * 2) var(--tooth) repeat-x,
+    linear-gradient(#000 0 0) top / 100% calc(100% - var(--tooth)) no-repeat;
+  mask:
+    conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) bottom / calc(var(--tooth) * 2) var(--tooth) repeat-x,
+    linear-gradient(#000 0 0) top / 100% calc(100% - var(--tooth)) no-repeat;
 }
-.printer-slot {
-  position: relative; height: 26px; margin: 0 -0.3rem 0.8rem;
-  border-bottom: 2px solid rgb(255 255 255 / 0.08);
+.stub::before { /* perforations */
+  content: ""; position: absolute; left: 0; right: 0; top: 0; height: 6px;
+  background: radial-gradient(circle 2.4px, rgb(12 19 36 / 0.9) 96%, transparent) 0 0 / 11px 6px repeat-x;
 }
-.printer-slot::before {
-  content: ""; position: absolute; left: 1.4rem; right: 1.4rem; top: 8px; height: 7px;
-  border-radius: 4px; background: #0B0F1C; box-shadow: inset 0 2px 3px #000;
+.stub-tear {
+  font-family: var(--mono); font-size: 0.7rem; letter-spacing: 0.3em; text-transform: uppercase; text-align: center;
+  color: rgb(43 43 51 / 0.5); margin: 0.3rem 0 0.55rem;
 }
-.printer-led {
-  position: absolute; right: 0.2rem; top: 8px; width: 8px; height: 8px; border-radius: 50%;
-  background: #3A4A3A;
+.printer-keys { display: flex; flex-wrap: nowrap; gap: 0.5rem; justify-content: center; align-items: center; }
+.printer-keys:has(#btn-own:not([hidden])) { flex-wrap: wrap; }
+.printer-keys .ticket.small .ticket-main { font-size: 1.05rem; padding-inline: 0.75rem; white-space: nowrap; }
+.printer-keys .stamp-btn.small { padding-inline: 0.65rem; font-size: 0.9rem; letter-spacing: 0.01em; color: var(--kraft-ink); }
+.printer-keys[data-busy] { visibility: hidden; }
+.stub[data-busy] { opacity: 0; }
+
+/* the slip on the other screens while the phone prints */
+.printing-note {
+  position: fixed; left: 50%; top: 30svh; translate: -50% 0; z-index: 5;
+  display: flex; align-items: center; gap: 0.7rem;
+  padding: 0.7rem 1.2rem 0.75rem; isolation: isolate;
+  color: var(--card-ink); font-family: var(--display); font-weight: 800; font-size: clamp(1.05rem, 2.2vw, 1.45rem); white-space: nowrap;
+  filter: drop-shadow(var(--lift)); rotate: -1deg;
 }
-.printer-led[data-on] { background: #9BE38B; box-shadow: 0 0 8px #9BE38B; }
-.printer-keys { display: flex; flex-wrap: wrap; gap: 0.7rem 0.8rem; justify-content: center; align-items: center; }
-.printer-keys .ticket.small .ticket-main { padding-inline: 1rem; }
-.printer-keys .stamp-btn { color: var(--kraft-ink); }
-.printer-keys[data-busy] { opacity: 0.35; pointer-events: none; }
+.printing-note::before {
+  content: ""; position: absolute; inset: 0; z-index: -1;
+  background: var(--grain), var(--card); clip-path: polygon(0 5%, 100% 0, 99% 100%, 1% 95%);
+}
+.printing-note::after { /* a strip of receipt feeding out of a tiny phone */
+  content: ""; order: -1; width: 18px; height: 26px; border-radius: 3px;
+  background: linear-gradient(var(--thermal) 0 0) 50% 100% / 10px var(--feed, 40%) no-repeat, var(--ink);
+}
 @media (prefers-reduced-motion: no-preference) {
-  .printer.buzz { animation: buzz 0.09s linear; }
+  .printing-note::after { animation: feed-strip 1s steps(6) infinite; }
 }
-@keyframes buzz { 50% { translate: 0.6px 0; } }
+@keyframes feed-strip { from { --feed: 10%; } to { --feed: 80%; } }
+@property --feed { syntax: "<percentage>"; inherits: false; initial-value: 40%; }
 
 /* ============ phone layout ============ */
 
@@ -835,41 +926,40 @@ dialog::backdrop { background: rgb(14 22 42 / 0.72); }
     grid-template-rows: none;
     grid-template-areas: "title" "pitch" "launch" "pairing" "board";
     row-gap: 0;
-    padding: 26px 18px 40px;
+    padding: 26px 24px 40px;
     overscroll-behavior: contain;
   }
   .title { font-size: min(13vw, 4.4rem); margin-block-end: 0.2em; }
   .pitch { margin-block-end: 1rem; }
-  .launch .ticket { width: 100%; }
+  .launch, .launch-new, .launch-invited { justify-items: stretch; }
+  .launch .ticket { width: 100%; rotate: -0.5deg; }
+  .launch .note, .launch .ink-link { justify-self: start; }
   .pairing { display: none !important; }
   .ticket-main { font-size: 1.55rem; }
   .pairing { margin-top: 1.4rem; max-width: 20rem; justify-self: center; width: 100%; }
   /* leave a window of sky for the moon and the sleigh crossing it */
   .board { margin-top: max(200px, 30svh); justify-self: stretch; }
 
-  .stage[data-view="flight"] .scene { height: 58svh; }
+  .stage[data-view="flight"] .scene { height: 56svh; }
   /* the ending gets the whole screen: confetti all the way down */
   .stage[data-view="flight"][data-ending] .scene { height: 100svh; }
   .stage[data-ending] .footboard { opacity: 0; transition: opacity 0.4s; pointer-events: none; }
-  .printer { padding-inline: 0.7rem; }
-  .printer-keys { gap: 0.5rem; flex-wrap: nowrap; }
-  .printer-keys:has(#btn-own:not([hidden])) { flex-wrap: wrap; }
-  .printer-keys .ticket.small .ticket-main { font-size: 1.05rem; padding-inline: 0.75rem; white-space: nowrap; }
-  .printer-keys .stamp-btn.small { padding-inline: 0.6rem; font-size: 0.82rem; white-space: nowrap; }
+  .stub { padding-inline: 0.5rem; }
   .hud-top { grid-template-columns: minmax(0, 1fr) auto; padding: 10px 10px 0; gap: 0.55rem 0.6rem; }
   .crew-strip { font-size: 0.82rem; min-height: 34px; padding: 0.25rem 0.65rem; }
   .clock { font-size: 1.05rem; padding-top: 0.25rem; }
   .clock small { font-size: 0.75rem; }
   .tags { grid-column: 1 / -1; grid-row: 2; gap: 0.4rem; }
   .tag { min-width: 0; flex: 1; padding: 0.3rem 0.4rem 0.35rem 1.3rem; font-size: 0.72rem; }
+  .tag[data-state="next"] { flex: 1.45; scale: 1.04; }
   .tag::after { left: 7px; width: 6px; height: 6px; margin-top: -3px; }
   .tag-no { font-size: 0.88rem; }
   .tag-street { display: none; }
   .tag-stamp { font-size: 0.62rem; right: 3px; }
-  .slip-toast { top: auto; bottom: calc(42svh + 14px); font-size: 0.9rem; }
+  .slip-toast { top: auto; bottom: calc(44svh + 18px); font-size: 0.9rem; }
   .banner { top: 18svh; }
 
-  .invite { top: auto; bottom: calc(42svh + 12px); right: 10px; gap: 0.25rem; }
+  .invite { top: auto; bottom: calc(44svh + 14px); right: 10px; gap: 0.25rem; }
   .invite:not([data-collapsed]) .invite-tab { display: none; }
   .qr { width: 84px; height: 84px; padding: 4px; }
   .invite-body {
@@ -886,35 +976,41 @@ dialog::backdrop { background: rgb(14 22 42 / 0.72); }
   .invite-body .stamp-btn.small { min-height: 36px; padding: 0.3rem 0.7rem; font-size: 0.82rem; }
 
   .footboard {
-    left: 0; right: 0; bottom: 0; top: 58svh;
-    padding: 16px 12px max(12px, env(safe-area-inset-bottom));
+    left: 0; right: 0; bottom: 0; top: 56svh;
+    padding: 18px 12px max(10px, env(safe-area-inset-bottom));
     align-content: center;
     filter: none; rotate: none;
+  }
+  /* the stand at the front of the diorama: corrugated board with a torn top edge,
+     and its shadow falling back onto the town */
+  .footboard::before, .footboard::after {
+    display: block; content: ""; position: absolute; inset: -8px 0 0 0;
+    clip-path: polygon(0 9px, 5% 4px, 11% 8px, 18% 2px, 26% 7px, 33% 3px, 41% 9px, 49% 3px, 57% 7px, 64% 1px, 72% 6px, 80% 2px, 87% 8px, 94% 3px, 100% 6px, 100% 100%, 0 100%);
+  }
+  .footboard::before {
+    z-index: -1; box-shadow: none;
     background:
-      var(--grain),
-      linear-gradient(180deg, #22325A, var(--ink) 30%);
+      var(--grain), var(--mottle),
+      repeating-linear-gradient(90deg, rgb(58 37 18 / 0.05) 0 3px, transparent 3px 9px),
+      linear-gradient(180deg, #D3AB78, var(--kraft) 18%, #B88B58);
   }
-  .footboard::before, .footboard[data-seat="spectator"]::before { /* the snowbank edge where the scene meets the footboard */
-    display: block; inset: auto;
-    content: ""; position: absolute; left: 0; right: 0; top: -9px; height: 18px;
-    background: var(--snow);
-    clip-path: polygon(0 50%, 4% 30%, 9% 45%, 15% 25%, 22% 40%, 30% 28%, 37% 46%, 45% 30%, 53% 42%, 60% 24%, 68% 40%, 76% 30%, 83% 46%, 90% 28%, 96% 40%, 100% 30%, 100% 75%, 0 80%);
-    filter: drop-shadow(0 3px 0 var(--shadow));
-  }
+  .footboard::after { z-index: -2; translate: 0 -4px; background: var(--shadow); }
+  .footboard[data-seat="spectator"]::before { display: block; }
+  .footboard[data-seat="spectator"] { color: var(--kraft-ink); }
   .reins-control, .brake-control, .spectate-control { width: 100%; }
   .rein-track { width: 100%; height: min(36svh, 310px); }
   .rein-track::before { left: 14px; right: 14px; }
-  .rein-brand { left: 30px; font-size: 0.85rem; }
-  .rein-grip { left: 50%; width: 170px; height: 60px; margin: -30px 0 0 -85px; border-radius: 18px; }
-  .lever { width: min(100%, 460px); }
+  .rein-brand { left: 30px; font-size: 0.95rem; letter-spacing: 0.14em; opacity: 0.75; }
+  .rein-brand.up { top: 2px; }
+  .rein-brand.down { bottom: 2px; }
+  .tag:is([data-state="clean"], [data-state="bumpy"], [data-state="missed"]) .tag-state { visibility: hidden; }
+  .rein-grip { left: 50%; width: 210px; height: 66px; margin: -33px 0 0 -105px; border-radius: 18px; }
+  .rein-print { font-size: 0.82rem; }
+  .lever { width: min(100%, 330px); }
   .brake-control { align-content: space-between; height: 100%; }
-  .gauge { margin-bottom: 4px; }
-  .approach { height: 44px; }
-  .approach-text { font-size: 0.78rem; top: 6px; }
-  .speedo { height: 38px; }
-  .speedo-zone { font-size: 0.85rem; }
-  .key-hint { display: none; }
-  .deck { bottom: calc(42svh + 12px); }
+  .gauge { margin-bottom: 2px; }
+  .dial { height: 100px; }
+  .deck { bottom: calc(44svh + 12px); }
 }
 
 @media (max-width: 760px) and (max-height: 700px) {
@@ -931,5 +1027,6 @@ dialog::backdrop { background: rgb(14 22 42 / 0.72); }
   .ticket, .stamp-btn, .tip { transition: none; }
   .tl.feed { animation: none; }
   .stamp.slam { animation: none; }
+  .thermal.thunk { animation: none; }
 }
 .spring { fill: none; stroke: #6B4710; stroke-width: 2.4; stroke-linejoin: round; transform-box: view-box; transform-origin: 0 192px; transform: scaleY(calc(1 - var(--press) * 0.78)); }
