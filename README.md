@@ -8,8 +8,10 @@ Built for Netlify Unwrapped (week 1, holiday games) on **Netlify Server**.
 
 ## How to play
 
-- **Take the reins** starts a flight. Desktop: `W` / `S` or the arrow keys (a small hint under the runners shows them on the first approach). Phone: drag the leather rein grip up to climb and down to dive. It springs back to the middle, and the ropes go taut while you pull.
-- **The brake** is the other seat. Phone: the wood and brass **HOLD TO BRAKE** lever, which travels under your thumb, throws sparks off the runners on every screen, and buzzes while held. Above it are two instruments: how far it is to the next roof, and a Feather / Safe / Too fast gauge for how hard you would land right now. Desktop: hold `Space`.
+- **Take the reins** starts a flight. Desktop: `W` / `S` or the arrow keys. On a keyboard there is no on-screen rein panel at all: a small paper note by the sleigh says "W to climb, S to dive" and falls away on your first key press. The rein grip only appears if you touch the screen. Phone: the bottom of the screen is a torn cardboard deck under the town, with a leather strap printed DRAG UP TO CLIMB / DOWN TO DIVE. It springs back to the middle and ticks (a short vibration) as it passes centre.
+- **The brake** is the other seat. Phone: the wood and brass **HOLD TO BRAKE** lever on the same cardboard deck. It travels under your thumb, throws sparks off the runners on every screen, and buzzes while held. Above it: a paper ribbon with a cut-paper sleigh closing on a house ("Next roof in 12 m", "Over the roof now"), the landing-speed dial, and a slip showing what the reins are doing ("Pip on the reins, Climbing"). Desktop: hold `Space`.
+- **One speed dial, both seats.** A brass and paper dial reads Feather, Firm or Thud: the grade you would get if you touched down right now. The reins see it next to the sleigh as it approaches a roof, and the brake sees the same dial above the lever. Its zones use the server's own landing thresholds, so the dial and the score always agree.
+- **Partner presence.** When the brake is held, the brake's name tag on the sleigh lights up ("Juniper braking") on the reins screen. The brake phone shows whether the reins are climbing, diving or holding level.
 - **Landing grades.** Every touchdown on a delivery roof is graded by how fast you were coming in:
   - **Feather**: 300 points
   - **Firm**: 200 points
@@ -18,10 +20,12 @@ Built for Netlify Unwrapped (week 1, holiday games) on **Netlify Server**.
   - **Streak**: Feather plus chimney is a perfect drop. Perfect drops in a row add +100, +200, +300.
   - **Penalties and bonus**: every bounce or snow landing costs 20 points. Every second left on the clock is worth 4 points.
 - **Wind.** One stretch of each town has a tailwind gust (snow streaks sideways), and the smoke over later chimneys is an updraft that lifts you. Both show on screen before you reach them.
-- **Readability.** The target roof has a lantern strip, a bobbing arrow and a gift tag. The sleigh casts a shadow on whatever is below it, and the small dial above the sleigh swings from green through gold to red as the landing gets harder.
-- **The ending.** A flight is three deliveries or 75 seconds. Confetti goes up, then a thermal receipt prints line by line. It lists each gift, the crew's stats and the funniest line of the flight, and a stamp (FIRST CLASS, SIGNED FOR, SECOND CLASS, HANDLE WITH CARE or RETURN TO SENDER) slams down last. Share it as a link or save it as a picture.
+- **Next roof only.** The gift tags across the top show the next stop full size and gold, finished stops punched and struck through with their grade stamped on, and later stops small and dim. The target roof keeps its lantern string, and its touchdown zone is lit on the roof itself (gold, with the red chimney end), so the bobbing arrow is only a backup when the roof is far off.
+- **Touchdown.** A rubber stamp slams down by the roof: FIRM +200, then CHIMNEY +150 and STREAK x2 +100 if you earned them.
+- **The ending: the brake phone is the receipt printer.** A flight is three deliveries or 75 seconds. Confetti goes up. Then, if a person holds the brake, their phone becomes a little thermal printer: the receipt feeds out line by line with a printer tick and a short vibration per line, and the stamp slams down last. Meanwhile the laptop shows "Juniper's phone is printing the receipt", then gets the same receipt handed over, torn off at the top. Both devices end on the same receipt. With the autopilot on the brake, the reins screen prints it.
+- **The receipt adds up.** Each delivery prints its grade with its points, then "Down the chimney +150" and "Perfect drop streak" lines when earned. Below a rule: Landings (their sum), Bumps (20 each), Time left (4 points a second left, only when all three gifts land), and the TOTAL. Then the crew's lines, the funniest line of the flight in big type (once), and a stamp (FIRST CLASS, SIGNED FOR, SECOND CLASS, HANDLE WITH CARE or RETURN TO SENDER). Under a "tear here" perforation is the stub with Fly again, Copy link and Save picture. `tests/receipt.test.mjs` flies 96 real flights and checks every line adds up to the server's score.
 - Alone? The autopilot holds the brake until someone scans the QR code and takes it over mid-flight. A third device joins as a spectator, which is good for a TV.
-- Tonight's board shows the top five human pairs, with solo runs on a second tab. Scripted bots never appear on it.
+- Tonight's board shows the top five human pairs, one row per crew (their best run), with solo runs on a second tab. Scripted bots never appear on it. With nobody on it yet it says "No pairs have landed tonight. Be the first crew on the board."
 - Shortcuts: backtick (`` ` ``) shows the flight deck with live server numbers, `?` opens How it works, and the crew strip at the top opens a drawer with seat swap, sound and leave.
 
 ## How Netlify Server is used
@@ -62,12 +66,12 @@ Needs Node.js 22.12 or newer (the tests and scripts use Node's built-in TypeScri
 npm install
 npm run dev            # netlify dev --offline on http://localhost:8911
 npm run typecheck      # tsc --noEmit
-npm test               # simulation, scoring and snapshot-restore tests (node:test)
+npm test               # simulation, scoring, receipt, rate-limit and snapshot tests (node:test)
 npm run bots           # two scripted clients fly a flight through the running server
 npm run shoot          # screenshots at 1440x900, 1280x800 and 390x844 into shots/ (see SHOTS.md)
 ```
 
-`scripts/bots.mjs` and `scripts/shoot.mjs` take an optional base URL, for example `node scripts/bots.mjs https://your-site.netlify.app`. The bots check that both devices receive byte-identical snapshots, that the brake handover happens, that both get the same receipt id, and that the receipt can be fetched. `shoot.mjs` uses `playwright-core` with a Chromium found under `~/.cache/ms-playwright/` (or `CHROME_PATH`, or an installed Chrome).
+`scripts/bots.mjs` and `scripts/shoot.mjs` take an optional base URL, for example `node scripts/bots.mjs https://your-site.netlify.app`. The bots check that both devices receive byte-identical snapshots, that the brake handover happens, that both get the same receipt id, and that the receipt can be fetched. `shoot.mjs` uses `playwright-core` with a Chromium found under `~/.cache/ms-playwright/` (or `CHROME_PATH`, or an installed Chrome). `SECTIONS=start,flight,end,board` picks which parts to shoot. The board shots use a fixture board (and an empty one for the first start shots) served through Playwright's request routing, so made-up crews are never written to Blobs. Every run fails loudly on console errors, horizontal overflow, wrapped labels or repeated board rows.
 
 ## Project layout
 
@@ -76,11 +80,13 @@ netlify/server/index.ts     HTTP and WebSocket handler, onShutdown
 netlify/server/rooms.ts     rooms, seats, autopilot handover, the 30 Hz loop
 netlify/server/sim.ts       pure simulation: town, physics, landings, autopilot
 netlify/server/receipts.ts  receipts and tonight's board (Netlify Blobs)
+netlify/server/limits.ts    token buckets: per socket, per IP, per room
 public/                     static client: no bundler, no framework
-  app.js                    UI and game flow, the ending and receipt
-  js/scene.js               the canvas diorama: shops, sleigh, wind, confetti
+  app.js                    UI and game flow, the ending, which device prints
+  js/scene.js               the canvas diorama: shops, sleigh, lit landing strip, stamps, confetti
+  js/dial.js                the Feather / Firm / Thud landing-speed dial
   js/paper.js               seeded cut edges for every paper surface
-  js/receipt.js             the thermal receipt: lines, printing, picture
+  js/receipt.js             the thermal receipt: line-by-line maths, printing, picture
   js/net.js                 socket, reconnect, snapshot interpolation
   js/controls.js            keyboard, rein grip, brake lever, vibration
   js/audio.js               synthesized bells, chime, bonk, scrape, printer, stamp
@@ -88,6 +94,8 @@ public/                     static client: no bundler, no framework
 tests/sim.test.ts           simulation tests
 tests/score.test.ts         landing grades, chimney zone, streaks, stamps, board
 tests/rooms.test.ts         Blobs room snapshots and restore
+tests/limits.test.ts        rate limits, frame cap, IP parsing, no snapshot write when unchanged
+tests/receipt.test.mjs      receipt lines add up to the server score
 scripts/                    bots.mjs, shoot.mjs
 ```
 
