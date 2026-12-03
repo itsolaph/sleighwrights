@@ -97,6 +97,8 @@ const AVOID = {
   start: ".title, .pitch, .flying-as, .name-ink, .launch .note, .invited, .minor-links, .launch-invited .ink-link, .error-slip",
   flight: ".clock, .countdown-n, .spectate-control p",
 };
+// paper objects pinned over the sky: keep the whole piece clear, not just its words
+const AVOID_BOX = { flight: ".tag, .crew-strip, .drawer:not([hidden]), .invite" };
 let avoidQueued = false;
 function queueAvoid() {
   if (avoidQueued) return;
@@ -116,9 +118,16 @@ function queueAvoid() {
         rects.push({ l: r.left - canvas.left - 8, r: r.right - canvas.left + 8, t: r.top - canvas.top - 8, b: r.bottom - canvas.top + 8 });
       }
     }
+    for (const el of document.querySelectorAll(AVOID_BOX[view] ?? ":not(*)")) {
+      if (!el.getClientRects().length || el.closest("[hidden]")) continue;
+      const r = el.getBoundingClientRect();
+      rects.push({ l: r.left - canvas.left - 6, r: r.right - canvas.left + 6, t: r.top - canvas.top - 6, b: r.bottom - canvas.top + 6 });
+    }
     scene.setAvoid(rects);
   });
 }
+// tags restyle and the invite folds as the flight goes on; re-measure now and then
+setInterval(() => view === "flight" && queueAvoid(), 700);
 addEventListener("resize", queueAvoid);
 document.fonts?.ready.then(queueAvoid);
 $("start").addEventListener("scroll", queueAvoid, { passive: true });

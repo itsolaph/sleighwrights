@@ -163,8 +163,8 @@ button { touch-action: manipulation; }
   position: relative; isolation: isolate;
   min-height: 44px; padding: 0.5rem 1.1rem; border: 0; background: none;
   color: var(--kraft-ink); font-weight: 700; white-space: nowrap; cursor: pointer;
-  /* Atkinson keeps "link" from reading as "tink" at small sizes */
-  font-family: var(--body);
+  /* stamped in capitals: a small lowercase "link" read as "tink" */
+  font-family: var(--display); text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.88em;
   filter: drop-shadow(2px 3px 0 var(--shadow));
   rotate: 0.6deg;
   transition: translate 0.09s ease-out, filter 0.09s ease-out;
@@ -664,7 +664,7 @@ button { touch-action: manipulation; }
 }
 .rein-print { /* printed on the strap, gold leaf on leather */
   position: absolute; inset: 0; display: grid; place-content: center; text-align: center;
-  font-family: var(--display); font-weight: 800; font-size: 0.68rem; line-height: 1.15;
+  font-family: var(--display); font-weight: 800; font-size: 0.72rem; line-height: 1.15;
   letter-spacing: 0.06em; text-transform: uppercase; color: #F3D27A;
   text-shadow: 0 1px 0 rgb(0 0 0 / 0.45);
   pointer-events: none;
