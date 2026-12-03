@@ -163,6 +163,8 @@ button { touch-action: manipulation; }
   position: relative; isolation: isolate;
   min-height: 44px; padding: 0.5rem 1.1rem; border: 0; background: none;
   color: var(--kraft-ink); font-weight: 700; white-space: nowrap; cursor: pointer;
+  /* Atkinson keeps "link" from reading as "tink" at small sizes */
+  font-family: var(--body);
   filter: drop-shadow(2px 3px 0 var(--shadow));
   rotate: 0.6deg;
   transition: translate 0.09s ease-out, filter 0.09s ease-out;

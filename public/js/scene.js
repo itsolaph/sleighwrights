@@ -148,6 +148,7 @@ export class Scene {
     this.hintAt = null; // where the hint note last hung, so it can fall away
     this.falling = null;
     this.stamps = [];
+    this.clear = [];
     this.avoid = []; // screen rects with text on them: no stars or snow there
     this.fx = { hit: 0, frozen: null, shake: 0, squash: 0, sx: 0, sy: 0 };
     this.grainTile = makeGrain();
@@ -584,6 +585,7 @@ export class Scene {
 
     // screen-space overlays
     this.screen();
+    this.clear = []; // canvas labels drawn this frame: the near snow skips them
     if (snap && this.view === "flight" && !this.quiet) {
       this.drawCrewTags(ctx, snap, local);
       if (snap.ph === "flying" && this.crew.me !== "brake") this.drawDial(ctx, snap, target);
@@ -1473,6 +1475,7 @@ export class Scene {
       const ty = sy - tg.up * this.sc;
       const w = ctx.measureText(label).width + 12 * k;
       const hgt = 17 * k;
+      this.keepClear(tx - w / 2 - 4, ty - hgt / 2 - 4, tx + w / 2 + 4, ty + hgt / 2 + 6);
       ctx.strokeStyle = "rgba(244,246,250,0.6)";
       ctx.lineWidth = 1;
       ctx.beginPath();
@@ -1513,6 +1516,7 @@ export class Scene {
     x = clamp(x, R + 8, this.W - R - 8);
     y = clamp(y, R + 8, this.H - R);
     drawSpeedDial(ctx, x, y, { R, u: g.u, zone: g.zone, grain: this.grain, alpha: fade });
+    this.keepClear(x - R - 6, y - R - 6, x + R + 6, y + R * 0.9);
   }
 
   drawHint(ctx, s, t) {
@@ -1582,6 +1586,8 @@ export class Scene {
       ctx.font = `800 17px ${DISPLAY}`;
       const w = ctx.measureText(st.text).width + 22;
       const h = 30;
+      const half = ((w + 12) / 2) * k;
+      this.keepClear(x - half, y - 24 * k, x + half, y + 24 * k);
       // the slip it lands on
       ctx.fillStyle = C.shadow;
       ctx.fillRect(-w / 2 - 4 + 2, -h / 2 - 4 + 3, w + 8, h + 8);
@@ -1612,7 +1618,11 @@ export class Scene {
   }
   covered(x, y) {
     for (const r of this.avoid) if (x > r.l && x < r.r && y > r.t && y < r.b) return true;
+    for (const r of this.clear) if (x > r.l && x < r.r && y > r.t && y < r.b) return true;
     return false;
+  }
+  keepClear(l, t, r, b) {
+    this.clear.push({ l, t, r, b });
   }
 
   drawWords(ctx, now) {
@@ -1687,6 +1697,7 @@ export class Scene {
     ctx.fill(tag);
     ctx.fillStyle = C.near;
     ctx.fillText(label, right ? x + 12 : x + 30, y + 22);
+    this.keepClear(x - 6, y - 6, x + w + 6, y + 40);
   }
 
   drawConfetti(ctx, dt) {
